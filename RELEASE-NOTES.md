@@ -1,5 +1,76 @@
 # Skygate release notes
 
+## v1.5.281 — `/admin/devices` и `/admin/database` уехали в свои реестры: `registerRoutes()` 616 → 490
+
+**Date:** 2026-11-29 · **Base:** `v1.5.280` → this tag · **Compatibility:** без миграций.
+
+Два шага программы B528 в одном коммите — как шаг 2: два семейства, две мерки, один замер.
+Правило «одна группа за раз» осталось: каждая семья перенесена отдельным дословным куском и
+запинована своим счётом в C2.
+
+### Шаг 10 — `/admin/devices` (11 регистраций)
+
+`cmd/skygate/routes_admin_devices.go` — страница устройств, пара `/admin/nodes/{id}/tag` и
+`/untag`, семь админских записей (meta override, sync-from-headscale, claim-all-for-user,
+force-backfill-tags, transfer, adopt, delete) и админский override
+`POST /admin/devices/preferred-exit`.
+
+Семейство — это МНОЖЕСТВО маршрутов, а не соседний блок: страница и записи лежали одним
+куском `routes.go`, а override — рядом с `/my`-страницей, которую он переопределяет, потому
+что ОБРАБОТЧИК живёт в `feature/my`. Отсюда четвёртый параметр `mySvc` — выведен
+компилятором, как `apiMW` на шаге 5.
+
+### Шаг 11 — `/admin/database` (13 регистраций)
+
+`cmd/skygate/routes_admin_database.go` — страница (B195), конвертация между бэкендами
+(SQLite ↔ PostgreSQL), Test Connection + Edit DSN (B197), «применить defaults» (B373),
+failover и его rollback (B219/B220) и шесть маршрутов migrate-workflow (B198: страница, POST,
+SSE-поток, карточка запуска, cancel, rollback — B214). Семья приходила ДВУМЯ кусками.
+
+**Проводка `dbmigrate` НЕ уехала:** `migrateSvc := dbmigrate.NewService(...)` и
+`dbmigrate.SetCurrentClaims(...)` — это не маршруты, они остаются в `registerRoutes` по плану
+записи, а реестр получает `migrateSvc` четвёртым параметром. Поэтому вызов реестра стоит
+ПОСЛЕ проводки, а на месте первого куска оставлен указатель, объясняющий, почему так.
+
+### Замер и почему пакетный счёт 278, а не 279
+
+`registerRoutes()` **616 → 490** (1 109 в аудите), бюджет B525 снижен в том же коммите.
+`mux.Handle` по пакету — **278**: перенос шага 10 удалил УСТАРЕВШИЙ закомментированный
+указатель (`// mux.Handle("POST /admin/devices/preferred-exit", ...) — see below`), который
+счётчик C1 считает наравне с кодом. Ни одна регистрация не потеряна: 120 реальных маршрутов
+`routes.go` до шага 10 минус 11 переехавших плюс 11 в реестре, и каждая семья пинована по
+счёту (C2). Ровно этот счётчик поймал дубликат `GET /admin/integrations` на шаге 4 — поэтому
+падение названо здесь, а не оставлено читателю как загадка.
+
+### Контрактам снова не пришлось учить новые имена
+
+B195, B197, B198, B198.1, B214, B219, B220 и B373 уже читают ПОВЕРХНОСТЬ пакета через
+`gosurface`; B169 и B257 — тоже. Перенос не покраснил ни одного из них (проверено прогоном).
+
+### Проверено
+
+* `bash scripts/check_b528_route_registries.sh` — 6 PASS / 0 FAIL (A1 печатает 490, C2 знает
+  четырнадцать семейств);
+* `bash scripts/check_b525_complexity_ratchet.sh` — 8 PASS / 0 FAIL;
+* `bash scripts/check_b339_refactor_surface_contracts.sh` — 39 PASS / 0 FAIL;
+* `bash scripts/check_b169.sh`, `scripts/check_b257_adopt_devices.sh`,
+  `scripts/check_b197.sh`, `scripts/check_b198.sh`, `scripts/check_b214.sh`,
+  `scripts/check_b219.sh`, `scripts/check_b220.sh`, `scripts/check_b373_operator_hints_apply_defaults.sh`
+  — без FAIL;
+* `go build ./...`, `go vet ./...`, `gofmt -l cmd/skygate` — чисто;
+* `go test ./cmd/skygate/` — ok.
+
+### Итог программы B528
+
+`registerRoutes()` **1 109 → 490** (56 %), **174** маршрута в двенадцати реестрах. В
+`routes.go` осталось 97 строк с `mux.Handle(` (одна — комментарий-пример), и ни одного
+большого семейства: крупнейшие — `/admin/system_tests` (6), `/admin/migrate` (6, мастер
+переезда хоста B482), `/admin/oidc` (6), `/my/account`, `/admin/acls`, `/admin/telegram`,
+`/my/telegram`, `/my/devices` (по 5). Открытые пункты программы: B529 (три шаблона правил →
+partials), B530 (граница слоя данных) и остаток B532 (`cluster.go` 1 618, `reconciler.go`
+1 601).
+
+
 ## v1.5.280 — `/admin/backup` уехало в свой реестр: `registerRoutes()` 643 → 616
 
 **Date:** 2026-11-29 · **Base:** `v1.5.279` → this tag · **Compatibility:** без миграций.

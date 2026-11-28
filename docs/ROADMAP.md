@@ -343,6 +343,7 @@ own detector on planted violations**.
 
 ### 4.1 Recorded 2026-11-15 — the migration's two live findings
 
+**SHIPPED in v1.5.281:** B528 steps 10-11 — two families in one release because they are the same kind of move and the same measurement. `/admin/devices` (11 registrations: the page, the node tag pair, the seven admin writes and the admin preferred-exit override — a SET of routes rather than a neighbourhood, which is why that registry needs `mySvc` as a fourth parameter) and `/admin/database` (13 registrations in TWO runs: the page, the cross-backend conversion, Test/Edit DSN, apply-default, the Patroni failover pair and the six-registration migrate workflow, whose `dbmigrate` WIRING deliberately stayed in `registerRoutes`). `registerRoutes()` 616 → **490**, budget lowered in the same commit. The package `mux.Handle` total is 279 → **278** because the devices move removed one STALE COMMENTED pointer line that C1 counts — no registration was lost, and C2 pins every family by count. B195/B197/B198/B198.1/B214/B219/B220/B373/B169/B257 already read the package surface through `gosurface`, so nothing was renegotiated. Programme total: 174 routes in twelve registry files, `registerRoutes()` 1 109 → 490.
 **SHIPPED in v1.5.280:** B528 step 9 — the `/admin/backup` family (11 registrations: the backup page, the four legacy actions that predate the destination/schedule form, the destination/schedule config pair, the connection test, the manual run and the two B142 controls) moved VERBATIM into `cmd/skygate/routes_admin_backup.go`; `registerRoutes()` 643 → **616**, budget lowered in the same commit, total `mux.Handle` across the package still 279. The comments that say WHY a control exists travelled with their routes (the S3 stream and «Verify now»), and no contract needed renegotiating — B103 and B142 already read the package surface through `gosurface`. Programme total: 150 routes in ten registry files, `registerRoutes()` 1 109 → 616.
 **SHIPPED in v1.5.279:** B528 step 8 — the `/admin/ha` family (12 registrations: the chain editor page and its eleven writes) moved VERBATIM into `cmd/skygate/routes_admin_ha.go`; `registerRoutes()` 663 → **643**, budget lowered in the same commit, total `mux.Handle` still 279. The page and its writes lived in two different runs of `routes.go`; the registry keeps them together because every write serves that page. Programme total: 128 routes in eleven registries, `registerRoutes()` 1 109 → 643.
 **SHIPPED in v1.5.278:** B528 step 7 — the `/admin/cluster` family (12 registrations: the topology page, the node lifecycle, the invite pair, onboarding, the rolling-upgrade orchestrator and the discovery tick) moved VERBATIM into `cmd/skygate/routes_admin_cluster.go`; `registerRoutes()` 717 → **663**, budget lowered in the same commit, total `mux.Handle` across the package still 279. Each block kept its explanatory comment — the registry is not a bare list of paths. B342 and B402 were renegotiated onto the package surface. Programme total: 116 routes moved into nine registries.
@@ -800,11 +801,33 @@ being paid down in blocks with a ratchet instead of a big-bang rewrite.
    "Verify now" replaced hand-running `scripts/verify_backup.sh` on the VM. No contract needed
    renegotiating — B103 and B142 already read this surface through `gosurface`, and they were
    run in the same commit (13/0 and 0). Running total: **150 routes in ten registry files**.
-   **What is left:** 122 `mux.Handle(` lines in `routes.go` (two of them commented
-   examples), and the non-route wiring in that function — `dbmigrate.SetCurrentClaims`,
-   the middleware construction — stays by design; the next candidates are `/admin/devices`
-   (10) and `/admin/database` (11, minus its wiring) — same rule: one group at a time, the parameter
-   list derived by the compiler, lines moved verbatim, budget lowered in the same commit.
+   **Step 10 (v1.5.281):** the `/admin/devices` family — the devices page, the node tag pair
+   (`/admin/nodes/{id}/tag` and `/untag`), the seven admin writes (meta override,
+   sync-from-headscale, claim-all-for-user, force-backfill-tags, transfer, adopt, delete) and
+   the admin preferred-exit override, 11 registrations — moved to `routes_admin_devices.go`.
+   The family is a SET, not a neighbourhood: the page and its writes sat in one run of
+   `routes.go`, while the preferred-exit override sat next to the /my page it overrides because
+   the HANDLER lives in `feature/my` — that is why this registry needs a fourth parameter,
+   `mySvc`, derived by the compiler exactly like `apiMW` in step 5. The move also removed a
+   stale commented pointer (`// mux.Handle("POST /admin/devices/preferred-exit", ... — see
+   below`) that the C1 count includes, so the package total reads **278**, not 279: no
+   registration was lost, and C2 pins each family by count.
+   **Step 11 (v1.5.281):** the `/admin/database` family — the page (B195), the cross-backend
+   conversion (SQLite to PostgreSQL), Test Connection + Edit DSN (B197), "apply the defaults"
+   (B373), the Patroni failover and its rollback (B219/B220) and the six-registration migrate
+   workflow (B198/B214), 13 registrations in TWO runs — moved to `routes_admin_database.go`;
+   `registerRoutes()` is **490** lines. The dbmigrate WIRING (`migrateSvc := dbmigrate.NewService(...)`
+   and `dbmigrate.SetCurrentClaims(...)`) did NOT travel: it is not a route, the plan of record
+   says it stays, and the registry takes the service as its fourth parameter — so the
+   registration call sits AFTER the wiring, with a pointer where the first run used to be.
+   Running total: **174 routes in twelve registry files**.
+   **What is left:** 97 `mux.Handle(` lines in `routes.go` (one of them a commented example) and
+   no single large family: the biggest groups are `/admin/system_tests` (6), `/admin/migrate`
+   (6, the B482 host-migration wizard), `/admin/oidc` (6), `/my/account` (5), `/admin/acls` (5),
+   `/admin/telegram` (5), `/my/telegram` (5) and `/my/devices` (5) — same rule: one group at a
+   time, the parameter list derived by the compiler, lines moved verbatim, budget lowered in the
+   same commit. The non-route wiring (the dbmigrate claims bridge, the middleware construction)
+   stays by design.
 3. **B529: three rule templates → partials** (`exit_rules.html` 1 609, `admin/exit_nodes.html`
    1 397, `admin/exit_rules.html` 1 097). Templates are parsed as a set, so `{{define}}` blocks
    in a new file work; guards are B436 (html balance) and B521 (the mobile measurement).
