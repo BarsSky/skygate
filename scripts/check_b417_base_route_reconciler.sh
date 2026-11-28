@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+﻿#!/usr/bin/env bash
 # check_b417_base_route_reconciler.sh
 #
 # 2026-10-24 (B417) — SKYGATE MUST FINISH WHAT IT STARTED, WITHOUT A BUTTON.
@@ -60,7 +60,7 @@ fi
 
 # --- A: the scope -----------------------------------------------------------
 hdr "A. the auto-repair may approve ONLY the base routes of skygate's own relays"
-if grep -q 'var baseRoutes = \[\]string{"0.0.0.0/0", "::/0"}' "$REC"; then
+if grep -q 'var baseRoutes = \[\]string{headscale.ExitV4BaseRoute, headscale.ExitV6BaseRoute}' "$REC" && grep -q 'func unapprovedBaseRoutes(n headscale.NodeView) \[\]string' "$REC"; then
   ok "A1: exactly the two base routes are in scope"
 else
   bad "A1: baseRoutes is not the exact pair — a subnet could be auto-approved"
@@ -90,7 +90,7 @@ fi
 
 # --- B: the pass ------------------------------------------------------------
 hdr "B. the pass repairs, records and announces"
-if grep -q 'ApproveRoutesForNodeID(id, baseRoutes)' "$REC"; then
+if grep -q 'ApproveRoutesForNodeID(id, unapprovedBaseRoutes(n))' "$REC"; then
   ok "B1: the repair uses the same headscale call the manual button uses"
 else
   bad "B1: the repair does not call ApproveRoutesForNodeID with baseRoutes"

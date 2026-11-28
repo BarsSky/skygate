@@ -396,8 +396,8 @@ func (s *Service) AdminExitNodes(w http.ResponseWriter, r *http.Request) {
 		// network loses Instagram while every IPv4 app keeps working through the
 		// same relay. The banner names the count so the operator can stop looking
 		// for a client-side cause.
-		"IPv6NoCount":     ipv6NoCount,
-		"ScoredCount":     scoredCount,
+		"IPv6NoCount": ipv6NoCount,
+		"ScoredCount": scoredCount,
 		// B515.1: how many relays REPORT accepting routes (an active loop) and how
 		// many nobody has measured yet. The first is a page-level alarm; the second
 		// is deliberately not one — right after an upgrade every row is "not
