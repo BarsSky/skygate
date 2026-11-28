@@ -463,37 +463,10 @@ func registerRoutes(
 	mux.Handle("POST /admin/oidc/apply-headscale", authMW(http.HandlerFunc(adminSvc.PostAdminOIDCApplyHeadscale)))
 	mux.Handle("GET /admin/headplane", authMW(http.HandlerFunc(adminSvc.GetAdminHeadplane)))
 	mux.Handle("POST /admin/headplane", authMW(http.HandlerFunc(adminSvc.PostAdminHeadplane)))
-	mux.Handle("GET /admin/backup", authMW(http.HandlerFunc(adminSvc.GetAdminBackup)))
-	mux.Handle("POST /admin/backup/save", authMW(http.HandlerFunc(adminSvc.PostAdminBackupSave)))
-	mux.Handle("POST /admin/backup/restore", authMW(http.HandlerFunc(adminSvc.PostAdminBackupRestore)))
-	mux.Handle("GET /admin/backup/download", authMW(http.HandlerFunc(adminSvc.GetAdminBackupDownload)))
-	// 2026-08-12 v1.3.8 (BL-18): stream an S3 backup
-	// directly to the operator's browser. Triggered
-	// by the "Download from S3" button on
-	// /admin/backup when LastArchive starts with
-	// "s3://". Closes the gap where the operator
-	// had to `aws s3 cp` (or `mc cp`) the file
-	// down and then re-upload to
-	// /admin/backup/restore.
-	mux.Handle("GET /admin/backup/download-s3", authMW(http.HandlerFunc(adminSvc.GetAdminBackupDownloadS3)))
-	// 2026-07-14: Этап 14 v6 — destination & schedule config.
-	// /admin/backup itself serves the form; the four action
-	// endpoints accept POSTs from the form buttons. No CSRF
-	// (admin-only; the legacy /admin/backup/save also has
-	// none).
-	mux.Handle("GET /admin/backup/config", authMW(http.HandlerFunc(adminSvc.GetAdminBackupConfig)))
-	mux.Handle("POST /admin/backup/config", authMW(http.HandlerFunc(adminSvc.PostAdminBackupConfig)))
-	mux.Handle("POST /admin/backup/test", authMW(http.HandlerFunc(adminSvc.PostAdminBackupTest)))
-	mux.Handle("POST /admin/backup/run", authMW(http.HandlerFunc(adminSvc.PostAdminBackupRun)))
-	// 2026-08-18 (B142, v1.4.1): "Verify now" button on
-	// /admin/backup. The pre-B142 page only had "Run now"
-	// for backup creation; verify had to be triggered
-	// by hand-running scripts/verify_backup.sh on the
-	// VM. B142 adds the manual button so the operator
-	// can verify a freshly-created backup without
-	// waiting for the weekly schedule.
-	mux.Handle("POST /admin/backup/verify-now", authMW(http.HandlerFunc(adminSvc.PostAdminBackupVerifyNow)))
-	mux.Handle("POST /admin/backup/toggle", authMW(http.HandlerFunc(adminSvc.PostAdminBackupToggle)))
+	// B528 step 9 (v1.5.280): the /admin/backup family lives in
+	// routes_admin_backup.go — the page, the four legacy actions and the
+	// destination/schedule/verify controls (11 registrations).
+	registerAdminBackupRoutes(mux, authMW, adminSvc)
 	mux.Handle("GET /admin/settings", authMW(http.HandlerFunc(adminSvc.GetAdminSettings)))
 	mux.Handle("GET /admin/telegram", authMW(http.HandlerFunc(adminSvc.AdminTelegram)))
 	mux.Handle("POST /admin/telegram", authMW(http.HandlerFunc(adminSvc.AdminTelegramPost)))

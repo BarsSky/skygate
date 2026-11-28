@@ -23,7 +23,9 @@
 # block keeps the comment that explains WHY it exists (the self-upgrade guard, the onboard
 # token): a registry without its reasons is a list of paths; 8 — /admin/ha (12), the page
 # and its eleven writes, which lived in two runs of routes.go and are kept together because
-# every write exists to serve that page.
+# every write exists to serve that page; 9 — /admin/backup (11), the page and the ten
+# actions behind it: the four legacy actions that predate the destination/schedule form,
+# the config pair, the connection test, the manual run and the two B142 controls.
 #
 # WHAT THIS CONTRACT PINS
 #   A. the size is measured, printed and frozen (B525 budget, only falling);
@@ -74,7 +76,7 @@ fi
 
 # --- B: every registry declared once, called once, from registerRoutes -----------
 B_MISS=""
-for reg in registerHeadscaleRoutes registerAdminUpdateRoutes registerAdminExitNodesRoutes registerAdminUsersRoutes registerAdminDerpRoutes registerMyExitRulesRoutes registerAdminExitRulesRoutes registerAdminClusterRoutes registerAdminHARoutes; do
+for reg in registerHeadscaleRoutes registerAdminUpdateRoutes registerAdminExitNodesRoutes registerAdminUsersRoutes registerAdminDerpRoutes registerMyExitRulesRoutes registerAdminExitRulesRoutes registerAdminClusterRoutes registerAdminHARoutes registerAdminBackupRoutes; do
   decls=$(grep -cE "^func ${reg}\(" cmd/skygate/*.go 2>/dev/null | awk -F: '{s+=$2} END{print s+0}')
   calls=$(grep -cE "^[[:space:]]+${reg}\(" cmd/skygate/*.go 2>/dev/null | awk -F: '{s+=$2} END{print s+0}')
   [ "$decls" = "1" ] || B_MISS="${B_MISS}${reg}: declared ${decls} time(s), must be exactly 1"$'\n'
@@ -83,7 +85,7 @@ done
 # the calls must live inside registerRoutes (one level down, not in main or a phase)
 ROUTES_FILE="$(grep -rl '^func registerRoutes(' cmd/skygate/*.go 2>/dev/null | head -1)"
 if [ -n "$ROUTES_FILE" ]; then
-  for reg in registerHeadscaleRoutes registerAdminUpdateRoutes registerAdminExitNodesRoutes registerAdminUsersRoutes registerAdminDerpRoutes registerMyExitRulesRoutes registerAdminExitRulesRoutes registerAdminClusterRoutes registerAdminHARoutes; do
+  for reg in registerHeadscaleRoutes registerAdminUpdateRoutes registerAdminExitNodesRoutes registerAdminUsersRoutes registerAdminDerpRoutes registerMyExitRulesRoutes registerAdminExitRulesRoutes registerAdminClusterRoutes registerAdminHARoutes registerAdminBackupRoutes; do
     grep -qE "^[[:space:]]+${reg}\(" "$ROUTES_FILE" \
       || B_MISS="${B_MISS}${reg} is not called from registerRoutes (${ROUTES_FILE})"$'\n'
   done
@@ -143,15 +145,18 @@ check_family cmd/skygate/routes_admin_cluster.go "/admin/cluster" 12
 # B528 step 8: the HA chain editor — the page and the eleven writes behind it, which
 # arrived in two different runs of routes.go and belong together here.
 check_family cmd/skygate/routes_admin_ha.go "/admin/ha" 12
+# B528 step 9: the backup family — the page, the four legacy actions, the destination/
+# schedule config pair, the connection test, the manual run and the two B142 controls.
+check_family cmd/skygate/routes_admin_backup.go "/admin/backup" 11
 if [ -z "$C_MISS" ]; then
-  ok "C2: each moved family still carries exactly the registrations it had (update 11, exit-nodes 21, headscale 7, users 23, control-planes 2, subnets 1, derp 19, my/exit-rules 15, admin/exit-rules 15 (+1 shared), cluster 12, ha 12)"
+  ok "C2: each moved family still carries exactly the registrations it had (update 11, exit-nodes 21, headscale 7, users 23, control-planes 2, subnets 1, derp 19, my/exit-rules 15, admin/exit-rules 15 (+1 shared), cluster 12, ha 12, backup 11)"
 else
   while IFS= read -r l; do [ -n "$l" ] && bad "C2: $l"; done <<< "$C_MISS"
 fi
 
 # --- D: bookkeeping -------------------------------------------------------------
 D_MISS=""
-for f in cmd/skygate/routes_admin_update.go cmd/skygate/routes_admin_exit_nodes.go cmd/skygate/routes_headscale.go cmd/skygate/routes_admin_users.go cmd/skygate/routes_admin_derp.go cmd/skygate/routes_my_exit_rules.go cmd/skygate/routes_admin_exit_rules.go cmd/skygate/routes_admin_cluster.go cmd/skygate/routes_admin_ha.go; do
+for f in cmd/skygate/routes_admin_update.go cmd/skygate/routes_admin_exit_nodes.go cmd/skygate/routes_headscale.go cmd/skygate/routes_admin_users.go cmd/skygate/routes_admin_derp.go cmd/skygate/routes_my_exit_rules.go cmd/skygate/routes_admin_exit_rules.go cmd/skygate/routes_admin_cluster.go cmd/skygate/routes_admin_ha.go cmd/skygate/routes_admin_backup.go; do
   git ls-files --error-unmatch "$f" >/dev/null 2>&1 \
     || D_MISS="${D_MISS}${f} is NOT tracked by git (trap 11)"$'\n'
 done
