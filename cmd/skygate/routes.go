@@ -149,9 +149,9 @@ func registerRoutes(
 	mux.Handle("POST /my/meshes/leave", authMW(http.HandlerFunc(mySvc.PostMyMeshesLeave)))
 	// 2026-07-29: refactor-v0.30 Phase B step 5d —
 	// per-device preferred exit-node (self-service
-	// + admin override) moved to feature/my.
+	// + admin override) moved to feature/my. The ADMIN
+	// route travels with the devices family — see below.
 	mux.Handle("POST /my/devices/preferred-exit", authMW(http.HandlerFunc(mySvc.PostMyDevicePreferredExit)))
-	mux.Handle("POST /admin/devices/preferred-exit", authMW(http.HandlerFunc(mySvc.PostAdminDevicePreferredExit)))
 	// 2026-07-29: refactor-v0.30 Phase B step 5d —
 	// /my/account/audit (CSV/JSON export) moved to
 	// feature/my.
@@ -160,77 +160,10 @@ func registerRoutes(
 	// B528 step 3: the /admin/users family (users page + per-row writes, the per-user
 	// control plane, the subnet-routing landing page) lives in routes_admin_users.go.
 	registerAdminUsersRoutes(mux, authMW, adminSvc)
-	// 2026-07-25: v0.28.4 — admin override for a
-	// specific DEVICE's preferred exit-node. The
-	// admin can pin any device to any exit-node
-	// (e.g. set workstation-3 → relay-3 for the operator).
-	// The form posts user_id + device_hostname +
-	// tag; the handler stores the pref in
-	// device_exit_node_prefs.
-	// 2026-07-29: refactor-v0.30 Phase B step 5d — moved
-	// to feature/my (route registered after mySvc
-	// construction, see below).
-	// mux.Handle("POST /admin/devices/preferred-exit", ...) — see below
-	mux.Handle("GET /admin/devices", authMW(http.HandlerFunc(adminSvc.GetAdminDevices)))
-	mux.Handle("POST /admin/nodes/{id}/tag", authMW(http.HandlerFunc(adminSvc.PostAdminNodeTag)))
-	mux.Handle("POST /admin/nodes/{id}/untag", authMW(http.HandlerFunc(adminSvc.PostAdminNodeUntag)))
-	// 2026-07-29: v0.31.x — per-device OS + device_type
-	// manual override. The form (rendered in
-	// admin/devices.html) POSTs {node_id, os, device_type}
-	// here. "unknown" re-enables auto-detect on the next
-	// /my/devices load.
-	mux.Handle("POST /admin/devices/{id}/meta", authMW(http.HandlerFunc(adminSvc.PostAdminDeviceMeta)))
-	// 2026-07-15: v0.14.0 — "Sync from headscale" button.
-	// Re-populates node_owner_map from headscale's authoritative
-	// view. The /exit_nodes bot command reads from node_owner_map;
-	// if the operator tagged a relay directly in headscale (not
-	// via skygate's PostAdminNodeTag), the bot reports "no nodes"
-	// until this button is clicked. /sync_nodes bot command hits
-	// the same DB helper.
-	mux.Handle("POST /admin/devices/sync-from-headscale", authMW(http.HandlerFunc(adminSvc.PostAdminDevicesSyncFromHeadscale)))
-	// B-mod-first-run-adoption T4-T5: bulk-claim handler. The
-	// operator's escape hatch for "I imported headscale users
-	// as portal users, now I need to attach their existing
-	// nodes" — every node_owner_map row matching that headscale
-	// user gets its tagged_by_user_id set to the portal user.
-	// Closes the operator-side gap where nodes joined via
-	// `headscale preauthkeys create` (not via /my/preauth)
-	// don't get auto-attributed by nodeownership.Backfill
-	// (Strategies A/C/D/E all need a preauth key or existing
-	// tag to match).
-	mux.Handle("POST /admin/devices/claim-all-for-user", authMW(http.HandlerFunc(adminSvc.PostAdminDevicesClaimAllForUser)))
-	// 2026-08-09: v0.33.1.20 — "Force resync all tags" admin
-	// action. Iterates every portal user and runs the
-	// per-user backfill (the same helper /my/devices runs
-	// on every page load), so the operator can apply the
-	// per-device dev-tags to users who haven't loaded
-	// /my/devices since their device joined the tailnet.
-	// Also handles the rename detection (existing.hostname
-	// != n.Hostname) that v0.33.1.20 added to
-	// nodeownership.Backfill.
-	mux.Handle("POST /admin/devices/force-backfill-tags", authMW(http.HandlerFunc(adminSvc.PostAdminDevicesForceBackfillTags)))
-	// 2026-08-09: v0.33.1.20 — reassign a node to a
-	// different portal user. Resolves orphan rows like the
-	// v0.33.1.19 svyatoslava conflict by Upsert + UntagNode
-	// (old dev-tag) + AddTag (new dev-tag). The ACL re-apply
-	// is a separate manual step (the handler's redirect
-	// message tells the operator).
-	mux.Handle("POST /admin/devices/transfer", authMW(http.HandlerFunc(adminSvc.PostAdminDeviceTransfer)))
-	// B257 (v1.5.8+, 2026-09-16): per-device adoption for the
-	// "pre-existing headscale, skygate installed later" case.
-	// Different from Transfer: the node has NO node_owner_map
-	// row yet, so the handler INSERTs instead of UPDATEs and
-	// doesn't try to UntagNode (no prior dev-tag to drop).
-	// Backs the "Devices awaiting adoption" card on
-	// /admin/devices (see internal/feature/admin/adopt_devices.go
-	// for the scanner + handler).
-	mux.Handle("POST /admin/devices/adopt", authMW(http.HandlerFunc(adminSvc.PostAdminDeviceAdopt)))
-	// B169 (v1.5.2) — admin-side device deletion. B162
-	// (v1.5.1) is the per-user delete on /my/devices;
-	// this one is the admin-scoped delete on /admin/devices
-	// for cleaning up orphan / duplicate / stuck devices.
-	// Admin-only (handler does the c.IsAdmin check).
-	mux.Handle("POST /admin/devices/{id}/delete", authMW(http.HandlerFunc(adminSvc.PostAdminDeviceDelete)))
+	// B528 step 10 (v1.5.281): the /admin/devices family — the devices page, the node
+	// tag pair, the seven admin writes and the admin preferred-exit override — lives in
+	// routes_admin_devices.go.
+	registerAdminDevicesRoutes(mux, authMW, adminSvc, mySvc)
 	mux.Handle("GET /admin/audit", authMW(http.HandlerFunc(adminSvc.GetAdminAudit)))
 	// 2026-07-16: v0.13.0 — ACL import/export. GET shows
 	// the current policy in a downloadable file; POST
@@ -255,58 +188,11 @@ func registerRoutes(
 	// routes_admin_ha.go — the page and the ten writes behind it.
 	registerAdminHARoutes(mux, authMW, adminSvc)
 
-	// v1.5.0+ / B195 — /admin/database (DB management, Phase 1.1 read-only).
-	// The page renders the live DSN (from env), the desired DSN
-	// (from cluster_database), and a quick reachability probe.
-	// See internal/feature/admin/database.go for the handler
-	// + doc comments and docs/ha.md for
-	// the full design (D3, D8).
-	mux.Handle("GET /admin/database", authMW(http.HandlerFunc(adminSvc.GetAdminDatabase)))
-	// 2026-09-28 — the cross-BACKEND conversion (SQLite ↔ PostgreSQL).
-	// Distinct from the "migrate to a new host" workflow below, which
-	// stays inside PostgreSQL. The handler opens the target through
-	// db.OpenIsolated so a second connection cannot change the dialect
-	// the running process branches on, and it renders the per-table
-	// report on the same page instead of redirecting.
-	mux.Handle("POST /admin/database/convert", authMW(http.HandlerFunc(adminSvc.PostAdminDatabaseConvert)))
-	// v1.5.0+ / B197 — Phase 1.2: Test Connection + Edit DSN.
-	// Test is non-persistent (just probes the DSN and
-	// re-renders with the latency). Edit writes
-	// cluster_database + audit_log. Both are no-ops on the
-	// live skygate process until the Phase 3.1 watchdog
-	// (skygate-watchdog) lands — until then the operator
-	// must restart the container to apply.
-	mux.Handle("POST /admin/database/test", authMW(http.HandlerFunc(adminSvc.PostAdminDatabaseTest)))
-	mux.Handle("POST /admin/database/edit", authMW(http.HandlerFunc(adminSvc.PostAdminDatabaseEdit)))
-	// B373 — "apply the defaults" for cluster_database.dsn_template: composes the
-	// template from the DSN THIS process runs on (the database a standby must
-	// mirror), with %s in the HOST position and no password. Reached from the hint
-	// cards on /admin/database and /admin/cluster (the latter passes ?next=).
-	mux.Handle("POST /admin/database/apply-default", authMW(http.HandlerFunc(adminSvc.PostAdminDatabaseApplyDefault)))
-	// v1.5.0+ / B219 — Phase 3.3 PG failover (Patroni plumbing).
-	// Triggers a Patroni /switchover on the configured
-	// PatroniURL (default http://localhost:8008). The
-	// candidate field names the target PG node to
-	// promote; the leader field is optional (Patroni
-	// picks the current leader from its own state if
-	// empty). After Patroni completes the switchover,
-	// the watchdog (B210) detects the new DSN from
-	// etcd and hot-reloads the pgxpool — skygate keeps
-	// running on the new primary without restart.
-	mux.Handle("POST /admin/database/failover", authMW(http.HandlerFunc(adminSvc.PostAdminDatabaseFailover)))
-	// v1.5.0+ / B220 — Phase 3.7 PG failover rollback
-	// (operator-driven). Re-uses the B219 Patroni
-	// /switchover plumbing but with the OLD primary
-	// as the candidate (read from db.last_failover
-	// global_setting, written by the B219 handler
-	// after a successful failover). The fully
-	// automatic "system detects the new primary is
-	// unhealthy + triggers the rollback without
-	// operator intervention" flow is deferred to a
-	// follow-up B-block (it needs a stable
-	// "is_healthy_for_N_seconds" check + a
-	// "no flap" guard that this B220 doesn't ship).
-	mux.Handle("POST /admin/database/failover/rollback", authMW(http.HandlerFunc(adminSvc.PostAdminDatabaseFailoverRollback)))
+	// B528 step 11 (v1.5.281): the /admin/database family — the page, its seven writes
+	// and the six-registration migrate workflow — lives in routes_admin_database.go. Its
+	// registration CALL sits below, after the dbmigrate wiring: that wiring is not a route
+	// (the plan of record says so), it stays in this function and builds the service the
+	// registry takes as its fourth parameter.
 
 	// v1.5.0+ / B198 — Phase 1.4 DB migration workflow.
 	// 6-step state machine (precheck, dump, restore, verify,
@@ -344,19 +230,7 @@ func registerRoutes(
 	//                  The migrateSvc methods are still called by
 	//                  the admin handler for data access (LoadRun,
 	//                  etc.).
-	mux.Handle("GET /admin/database/migrate", authMW(http.HandlerFunc(adminSvc.GetAdminDatabaseMigrate)))
-	mux.Handle("POST /admin/database/migrate", authMW(http.HandlerFunc(migrateSvc.PostAdminDatabaseMigrate)))
-	mux.Handle("GET /admin/database/migrate/{id}/stream", authMW(http.HandlerFunc(migrateSvc.GetAdminDatabaseMigrateStream)))
-	mux.Handle("GET /admin/database/migrate/{id}", authMW(http.HandlerFunc(adminSvc.GetAdminDatabaseMigrateRun)))
-	// B214 (Phase 1.4.4 / 1.4.5): cancel + rollback
-	// endpoints for the in-flight / completed run
-	// workflow. The cancel button is visible only when
-	// the run is in-flight (per framework's IsRunLive
-	// check); the rollback button is visible only when
-	// the run is in a terminal non-rolled-back state
-	// (success / failed / cancelled).
-	mux.Handle("POST /admin/database/migrate/{id}/cancel", authMW(http.HandlerFunc(migrateSvc.PostAdminDatabaseMigrateCancel)))
-	mux.Handle("POST /admin/database/migrate/{id}/rollback", authMW(http.HandlerFunc(migrateSvc.PostAdminDatabaseMigrateRollback)))
+	registerAdminDatabaseRoutes(mux, authMW, adminSvc, migrateSvc)
 
 	// B482 — /admin/migrate: the HOST migration wizard (a different page from the
 	// /admin/database/migrate workflow above, which migrates a database between two
