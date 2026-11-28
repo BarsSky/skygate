@@ -52,14 +52,14 @@ fail() { printf "[FAIL] %s\n" "$1"; exit 1; }
 has() { grep -q -E "$2" "$1" 2>/dev/null; }
 hasf() { grep -qF -- "$2" "$1" 2>/dev/null; }
 
-RECON="internal/feature/exit_rules/reconciler.go"
+gosurface_reconciler RECON
 TEST="internal/feature/exit_rules/reconciler_b229_test.go"
 HANDLERS="internal/handlers/handlers.go"
 gosurface MAIN cmd/skygate/*.go
 CFG="internal/config/config.go"
 AGENTS="AGENTS.md"
 
-# --- A: reconciler.go has the B229 surface ---
+# --- A: the reconciler surface (B532 step 2: four section files) has the B229 surface ---
 all_a=1
 for sym in \
   "type ReconcilerChange struct" \
@@ -76,9 +76,9 @@ do
   fi
 done
 if [ "$all_a" = "1" ]; then
-  ok "A: reconciler.go has the B229 surface (ReconcilerChange, DevicePrefState, PlanDevicePrefChange, ReconcileDeviceExitNodePrefs, ReconcilerNotifier, shouldAlert, PreferredExitReconcilerLive)"
+  ok "A: the reconciler surface has the B229 surface (ReconcilerChange, DevicePrefState, PlanDevicePrefChange, ReconcileDeviceExitNodePrefs, ReconcilerNotifier, shouldAlert, PreferredExitReconcilerLive)"
 else
-  fail "A: reconciler.go missing one or more required symbols"
+  fail "A: the reconciler surface is missing one or more required symbols"
 fi
 
 # --- B: PlanDevicePrefChange has 4 outcomes with right Reason values ---

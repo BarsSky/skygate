@@ -1,5 +1,76 @@
 # Skygate release notes
 
+## v1.5.282 — `reconciler.go` раздроблен по секциям: 1 601 строка → четыре файла
+
+**Date:** 2026-11-29 · **Base:** `v1.5.281` → this tag · **Compatibility:** без миграций.
+
+### Что теперь (B532, шаг 2)
+
+`internal/feature/exit_rules/reconciler.go` — планировщик предпочитаемого exit-узла (B229),
+последний Go-файл реестра B532 — раздроблен **по секциям**, дословно, в том же пакете и без
+переноса ни одного идентификатора:
+
+| Файл | Строк | Что внутри |
+|---|---|---|
+| `reconciler_plan.go` | 781 | типы изменения/состояния (`ReconcilerChange`, `DevicePrefState`) и чистый `PlanDevicePrefChange` с его помощниками |
+| `reconciler_liveness.go` | 204 | live-гейт `PreferredExitReconcilerLive`, троттлинг алертов, `ReconcilerNotifier` и здоровье релеев |
+| `reconciler_run.go` | 357 | проход `ReconcileDeviceExitNodePrefs` и сбор состояния `collectDevicePrefState` |
+| `reconciler_apply.go` | 259 | хвост записи/аудита/уведомления `applyReconcilerChange` и его помощники |
+
+### Самый дорогой ряд реестра: четырнадцать контрактов читали файл ПО ИМЕНИ
+
+Чистый перенос сломал бы их всех — это класс B339. Они переведены на **поверхность** через
+`scripts/lib/gosurface.sh`, которая получила `gosurface_reconciler`:
+
+* список из **четырёх файлов явный, а не `reconciler_*.go`**: в пакете живёт
+  `reconciler_rename.go` (B231), и контракт B341 состоит именно в том, что деривация
+  ПРЕДПОЧТЕНИЯ (`device_exit_node_prefs`) никогда не пишет `device_rules`, тогда как
+  rename-проход пишет их законно. Исключение — это и есть контракт, поэтому оно выписано
+  один раз в помощнике, а не в четырнадцати скриптах;
+* помощник резолвит пути от СВОЕГО расположения, поэтому контракт, который ещё не сделал
+  `cd` в корень репозитория, всё равно читает поверхность;
+* Go-тест `TestB319_RuleLookupDoesNotCompareIntegerWithTextColumn` тоже читал файл
+  (`os.ReadFile("reconciler.go")`) — теперь он склеивает поверхность пакета тем же правилом,
+  что и shell-контракты.
+
+### Бюджет B525 ходит за ФУНКЦИЕЙ, а не за файлом
+
+Первый прогон каталога на ветке покраснел ровно на одном ряду — **B525** — и это была
+настоящая находка, а не шум: бюджет сложности адресует запись парой (файл, функция), а
+`PlanDevicePrefChange` (445 строк / cc 38) уехал в `reconciler_plan.go`, тогда как запись
+продолжала указывать на исчезнувший `reconciler.go`. Ряд передвинут вместе с функцией:
+замер тот же (445/38), изменился только файл, и это записано комментарием в самом бюджете,
+чтобы следующий читатель не искал причину. Ни один порог не повышался.
+
+### Реестр и его контракт
+
+`check_b532_large_files.sh`: `reconciler.go` убран из замороженного списка (измеренных файлов
+≥1 500 строк теперь **четыре**: `catalog_admin.go`, `cluster.go`, `migrations_pg.go`,
+`migrations_sqlite.go`), добавлен ряд **E**, который проверяет сам перенос: старого файла нет,
+четыре секции существуют и tracked, вместе несут **1 628** строк (оригинал 1 601 — новые файлы
+платят за собственные `package`/import-блоки), и поверхность B229 не потеряла ни одного
+символа. Ряд E ловит именно тот дефект, ради которого реестр существует: «удалили, а не
+перенесли».
+
+### Проверено
+
+* `bash scripts/check_b532_large_files.sh` — 7 PASS / 0 FAIL;
+* четырнадцать переведённых контрактов: `check_b229`, `check_b237_7`,
+  `check_b277_4_consistency`, `check_b279_class_tag_identity`, `check_b319_rules_owner_type`,
+  `check_b341_exit_rule_relay_truth`, `check_b345_owner_beats_rule_relay`,
+  `check_b356_exit_pref_failover`, `check_b361_pin_without_routing`,
+  `check_b391_3_preferred_exit_alerts`, `check_b399_pref_optout`, `check_b465_verdict_age`,
+  `check_b499_self_setting_truth`, `check_apply_acl_drifted_and_rename` — rc=0 у каждого;
+* `go build ./...`, `go vet ./...`, `gofmt -l internal/feature/exit_rules` — чисто;
+* `go test ./internal/feature/exit_rules/` — ok.
+
+### Итог по B532
+
+Реестр: **пять файлов → четыре**. Остаток — `cluster.go` (1 618, самый большой ряд, его ~13
+контрактов читают файл по имени и требуют такой же обработки), два data-файла миграций
+(сознательно не дробятся) и три шаблона правил (§3 плана, B529).
+
+
 ## v1.5.281 — `/admin/devices` и `/admin/database` уехали в свои реестры: `registerRoutes()` 616 → 490
 
 **Date:** 2026-11-29 · **Base:** `v1.5.280` → this tag · **Compatibility:** без миграций.

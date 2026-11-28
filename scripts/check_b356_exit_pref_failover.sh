@@ -65,7 +65,8 @@ skip() { printf '  \033[33mSKIP\033[0m %s\n' "$*"; SKIP=$((SKIP+1)); }
 info() { printf '  \033[36mINFO\033[0m %s\n' "$*"; }
 hdr()  { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
-REC="$REPO_ROOT/internal/feature/exit_rules/reconciler.go"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
+gosurface_reconciler REC
 STALE="$REPO_ROOT/internal/feature/exit_rules/pref_staleness_b356.go"
 PAGE="$REPO_ROOT/internal/feature/admin/exit_nodes_page.go"
 STALEPAGE="$REPO_ROOT/internal/feature/admin/exit_nodes_stale_prefs_b356.go"
@@ -336,7 +337,7 @@ else
   if [ -z "$GOFMT_BIN" ]; then
     skip "F6: gofmt is not reachable — the gofmt ratchet (B337) covers these files on the VM"
   else
-    DRIFT="$("$GOFMT_BIN" -l internal/feature/exit_rules/reconciler.go internal/feature/exit_rules/pref_staleness_b356.go internal/feature/exit_rules/reconciler_b356_test.go internal/feature/exit_rules/reconciler_b356_collector_test.go internal/acl/acl_relay_health_b356.go internal/acl/acl_generate_via.go internal/acl/acl_b356_test.go internal/feature/admin/exit_nodes_stale_prefs_b356.go internal/feature/admin/exit_nodes_stale_prefs_b356_test.go internal/feature/admin/exit_nodes_page.go internal/handlers/exit_nodes_render_test.go internal/monitoring/exit_node_monitor.go internal/i18n/catalog_exit_nodes.go 2>&1)"
+    DRIFT="$("$GOFMT_BIN" -l internal/feature/exit_rules/reconciler_plan.go internal/feature/exit_rules/reconciler_liveness.go internal/feature/exit_rules/reconciler_run.go internal/feature/exit_rules/reconciler_apply.go internal/feature/exit_rules/pref_staleness_b356.go internal/feature/exit_rules/reconciler_b356_test.go internal/feature/exit_rules/reconciler_b356_collector_test.go internal/acl/acl_relay_health_b356.go internal/acl/acl_generate_via.go internal/acl/acl_b356_test.go internal/feature/admin/exit_nodes_stale_prefs_b356.go internal/feature/admin/exit_nodes_stale_prefs_b356_test.go internal/feature/admin/exit_nodes_page.go internal/handlers/exit_nodes_render_test.go internal/monitoring/exit_node_monitor.go internal/i18n/catalog_exit_nodes.go 2>&1)"
     if [ -z "$DRIFT" ]; then
       ok "F6: every file this block created or touched is gofmt-clean (B337 ratchet)"
     else

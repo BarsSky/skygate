@@ -36,7 +36,8 @@ hdr() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
 BUILDER=internal/feature/exit_rules/preferred_exit_alert_b3913.go
 BUILDER_TEST=internal/feature/exit_rules/preferred_exit_alert_b3913_test.go
-REC=internal/feature/exit_rules/reconciler.go
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
+gosurface_reconciler REC
 RENAME=internal/feature/exit_rules/reconciler_rename.go
 DISCOVERY=cmd/skygate/main_helpers.go
 CAT=internal/i18n/catalog_bot.go

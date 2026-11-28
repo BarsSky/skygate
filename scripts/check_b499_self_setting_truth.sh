@@ -53,7 +53,8 @@ skip() { SKIP=$((SKIP + 1)); echo "  SKIP  $*"; }
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT" || exit 1
 
-RECON="internal/feature/exit_rules/reconciler.go"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
+gosurface_reconciler RECON
 RECON_T="internal/feature/exit_rules/reconciler_b499_test.go"
 B399_T="internal/feature/exit_rules/reconciler_b399_test.go"
 REC="internal/headscale/reconcile.go"

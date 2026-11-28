@@ -24,7 +24,9 @@
 213	34	internal/feature/exit_rules/form_admin.go	PostAdminExitRule
 293	38	internal/feature/exit_rules/form_my.go	PostMyExitRule
 1051	124	internal/feature/exit_rules/form_my_rules.go	GetMyExitRules
-445	38	internal/feature/exit_rules/reconciler.go	PlanDevicePrefChange
+# B532 step 2 (v1.5.282): reconciler.go was split by section, so this row follows its
+# FUNCTION into reconciler_plan.go — same measurement (445 lines / cc 38), new file.
+445	38	internal/feature/exit_rules/reconciler_plan.go	PlanDevicePrefChange
 460	51	internal/feature/exit_rules/sync_domain.go	DomainAutoUpdater
 200	38	internal/feature/exit_rules/sync_routes.go	StaggeredSync
 776	64	internal/feature/my/devices.go	GetMyDevices

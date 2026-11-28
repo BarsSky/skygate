@@ -184,3 +184,22 @@ gosurface() {
 
   eval "$_gs_var=\$_gs_out"
 }
+
+# gosurface_reconciler VAR — the preferred-exit reconciler SURFACE.
+#
+# B532 step 2 (2026-11-29) split internal/feature/exit_rules/reconciler.go (1 601 lines —
+# the last Go file on the B532 register) into four SECTION files. The list is EXPLICIT and
+# not `reconciler_*.go`, because the package also carries reconciler_rename.go (B231):
+# B341's contract is that the PREFERENCE derivation never writes device_rules, while the
+# rename pass legitimately does — the exclusion IS the contract, so it is spelled out here
+# once instead of in fourteen scripts. Resolved from the SCRIPT location, so a caller that
+# has not cd'ed to the repo root yet can still read the surface.
+gosurface_reconciler() {
+  local _gr_root
+  _gr_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+  gosurface "$1" \
+    "$_gr_root/internal/feature/exit_rules/reconciler_plan.go" \
+    "$_gr_root/internal/feature/exit_rules/reconciler_liveness.go" \
+    "$_gr_root/internal/feature/exit_rules/reconciler_run.go" \
+    "$_gr_root/internal/feature/exit_rules/reconciler_apply.go"
+}

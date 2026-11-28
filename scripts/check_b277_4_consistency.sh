@@ -75,7 +75,8 @@ ADMIN=internal/feature/exit_rules/form_admin.go
 SVC=internal/feature/exit_rules/form_my.go
 SVC_RULES=internal/feature/exit_rules/form_my_rules.go
 ALLDEV=internal/feature/exit_rules/all_devices.go
-RECON=internal/feature/exit_rules/reconciler.go
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
+gosurface_reconciler RECON
 RSDATA=internal/feature/exit_rules/routescript_data.go
 TMPL=internal/handlers/templates/exit_rules.html
 CAT=internal/i18n/catalog_exit_rules.go

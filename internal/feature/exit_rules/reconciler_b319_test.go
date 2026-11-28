@@ -109,13 +109,16 @@ func TestB319_RuleLookupFindsThePreRenameRuleByNodeID(t *testing.T) {
 // query must not hand PostgreSQL a comparison it refuses. A bare
 // `device_id IN (SELECT node_id …)` is exactly that, and it is invisible on SQLite.
 func TestB319_RuleLookupDoesNotCompareIntegerWithTextColumn(t *testing.T) {
-	// The query lives in collectDevicePrefState; read it from the source file so the
-	// assertion cannot drift from the code.
-	src, err := os.ReadFile("reconciler.go")
+	// The query lives in collectDevicePrefState; read it from the PACKAGE SURFACE so the
+	// assertion cannot drift from the code — and so a SECTION SPLIT (B532 step 2 moved
+	// collectDevicePrefState into reconciler_run.go) cannot turn this contract
+	// unverifiable. A contract bound to one FILE fails on a pure move, which is the B339
+	// class; the shell contracts read the surface through scripts/lib/gosurface.sh and
+	// this test now does the same.
+	text, err := readExitRulesSurface()
 	if err != nil {
-		t.Fatalf("read reconciler.go: %v", err)
+		t.Fatalf("read the exit_rules package surface: %v", err)
 	}
-	text := string(src)
 	// Scope the assertion to the QUERY, not the file: the doc comment above the query
 	// quotes the old SQL on purpose (it is the record of the defect), and a contract
 	// that cannot tell code from history would forbid documenting it.
@@ -138,4 +141,28 @@ func TestB319_RuleLookupDoesNotCompareIntegerWithTextColumn(t *testing.T) {
 	if strings.Contains(query, "user_id = $1 AND hostname = $2") {
 		t.Error("the sub-select still uses user_id, which node_owner_map does not have (it correlated to the outer device_rules row)")
 	}
+}
+
+// readExitRulesSurface returns every non-test .go file of this package concatenated — the
+// rule the shell contracts apply through scripts/lib/gosurface.sh, applied here so that
+// splitting a file by section (B532) cannot make a structural assertion unverifiable.
+func readExitRulesSurface() (string, error) {
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(name)
+		if err != nil {
+			return "", err
+		}
+		b.Write(src)
+		b.WriteString("\n")
+	}
+	return b.String(), nil
 }

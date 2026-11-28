@@ -52,7 +52,8 @@ bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$*" >&2; FAIL=$((FAIL+1)); }
 skip() { printf '  \033[33mSKIP\033[0m %s\n' "$*"; SKIP=$((SKIP+1)); }
 hdr()  { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
-REC=internal/feature/exit_rules/reconciler.go
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
+gosurface_reconciler REC
 PLAN_TEST=internal/feature/exit_rules/reconciler_b341_test.go
 DB_TEST=internal/feature/exit_rules/reconciler_b341_collector_test.go
 CAT=scripts/verify_pre_deploy.sh

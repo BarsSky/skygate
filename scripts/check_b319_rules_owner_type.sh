@@ -15,7 +15,8 @@
 #       ERROR: operator does not exist: integer = text (SQLSTATE 42883)
 #     preferred-reconciler: state for skyadmin/skyworker: rules for skyadmin/skyworker: ERROR: …
 #
-#   the query that produced it (internal/feature/exit_rules/reconciler.go):
+#   the query that produced it (internal/feature/exit_rules/reconciler_run.go — it was
+#   reconciler.go until B532 step 2 split that file by section):
 #
 #     OR device_id IN (SELECT node_id FROM node_owner_map
 #                       WHERE user_id = $1 AND hostname = $2)
@@ -60,7 +61,8 @@ bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$*" >&2; FAIL=$((FAIL+1)); }
 skip() { printf '  \033[33mSKIP\033[0m %s\n' "$*"; SKIP=$((SKIP+1)); }
 hdr()  { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
-REC=internal/feature/exit_rules/reconciler.go
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
+gosurface_reconciler REC
 TEST=internal/feature/exit_rules/reconciler_b319_test.go
 
 hdr "B319 — the rule lookup must run on PostgreSQL"

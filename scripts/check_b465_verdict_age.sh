@@ -36,7 +36,8 @@ set -uo pipefail
 SKY_TMP="$(mktemp -d "${TMPDIR:-/tmp}/skygate-b465.XXXXXX")"
 trap 'rm -rf "$SKY_TMP"' EXIT
 
-REC=internal/feature/exit_rules/reconciler.go
+. scripts/lib/gosurface.sh
+gosurface_reconciler REC
 ALERT=internal/feature/exit_rules/preferred_exit_alert_b3913.go
 HVIEW=internal/feature/admin/exit_nodes_provision.go
 HCHECK=internal/feature/admin/exit_nodes_health_b417_1.go

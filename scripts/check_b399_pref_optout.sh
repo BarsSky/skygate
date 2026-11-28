@@ -59,7 +59,8 @@ MIG=internal/db/migrations_v0_80_pref_optout.go
 PREFS=internal/db/exit_node_prefs.go
 PG=internal/db/driver_postgres.go
 LITE=internal/db/driver_sqlite.go
-REC=internal/feature/exit_rules/reconciler.go
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
+gosurface_reconciler REC
 MYH=internal/feature/my/device_exit_pref.go
 ADMDEV=internal/feature/admin/devices.go
 MYDEV=internal/feature/my/devices.go
