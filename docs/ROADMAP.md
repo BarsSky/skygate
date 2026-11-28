@@ -343,6 +343,7 @@ own detector on planted violations**.
 
 ### 4.1 Recorded 2026-11-15 — the migration's two live findings
 
+**SHIPPED in v1.5.280:** B528 step 9 — the `/admin/backup` family (11 registrations: the backup page, the four legacy actions that predate the destination/schedule form, the destination/schedule config pair, the connection test, the manual run and the two B142 controls) moved VERBATIM into `cmd/skygate/routes_admin_backup.go`; `registerRoutes()` 643 → **616**, budget lowered in the same commit, total `mux.Handle` across the package still 279. The comments that say WHY a control exists travelled with their routes (the S3 stream and «Verify now»), and no contract needed renegotiating — B103 and B142 already read the package surface through `gosurface`. Programme total: 150 routes in ten registry files, `registerRoutes()` 1 109 → 616.
 **SHIPPED in v1.5.279:** B528 step 8 — the `/admin/ha` family (12 registrations: the chain editor page and its eleven writes) moved VERBATIM into `cmd/skygate/routes_admin_ha.go`; `registerRoutes()` 663 → **643**, budget lowered in the same commit, total `mux.Handle` still 279. The page and its writes lived in two different runs of `routes.go`; the registry keeps them together because every write serves that page. Programme total: 128 routes in eleven registries, `registerRoutes()` 1 109 → 643.
 **SHIPPED in v1.5.278:** B528 step 7 — the `/admin/cluster` family (12 registrations: the topology page, the node lifecycle, the invite pair, onboarding, the rolling-upgrade orchestrator and the discovery tick) moved VERBATIM into `cmd/skygate/routes_admin_cluster.go`; `registerRoutes()` 717 → **663**, budget lowered in the same commit, total `mux.Handle` across the package still 279. Each block kept its explanatory comment — the registry is not a bare list of paths. B342 and B402 were renegotiated onto the package surface. Programme total: 116 routes moved into nine registries.
 **SHIPPED in v1.5.277:** B536 — a REPORT must not wear the failure's costume. The operator's screen at 08:05, right under «⏰ Плановое обновление … начинается», read «❌ skygate tag autoupdate FAILED … failed tag: tag:dev-skyadmin-skybars-1 / reason: unknown / error: duplicate name …» — and every label was wrong: no tag was written for that node, nothing failed, and the reason is B534's detector reporting one device behind two headscale nodes. B534 had routed the report through `ReportFailure` because that hook already carried the three signals, so the report inherited the headline, the `failed tag` field and the failure COUNTER — the tag-failure metric counted reports (reason="unknown" for events where no tag write was attempted). Now the report has its own channel: audit `node.duplicate`, its own `skygate_duplicate_nodes_total{node_id,kind}`, and a message titled «⚠️ Дубликат узла» that names both nodes, states the evidence kind (re-registration / both online / name collision), the action, and says in so many words that this is NOT a tag failure and not a failed update. Rate limit per (node, kind). 6 contract groups in `scripts/check_b536_duplicate_report_is_not_a_failure.sh` + 4 `TestB536*` tests; the B534 contract was renegotiated in the same commit.
@@ -788,11 +789,21 @@ being paid down in blocks with a ratchet instead of a big-bang rewrite.
    places in `routes.go` (the page with the other page banners, the writes after
    `/admin/deploy`) and belong together: every write exists to serve that page, and
    `dns/records` was added precisely so the operator does not have to leave it for a shell
-   on the host that is about to stop. Running total: **128 routes in eleven registries**.
-   **What is left:** 133 registrations in `routes.go` (the non-route wiring in that
-   function — `dbmigrate.SetCurrentClaims`, the middleware construction — stays by design);
-   the next candidates are `/admin/backup` (11), `/admin/devices` (10) and
-   `/admin/database` (11, minus its wiring) — same rule: one group at a time, the parameter
+   on the host that is about to stop. Running total: **139 routes in nine registry files**.
+   **Step 9 (v1.5.280):** the `/admin/backup` family — the backup page, the four legacy actions
+   that predate the destination/schedule form (save, restore, download and the `download-s3`
+   stream), the destination/schedule config pair, the connection test, the manual run and the
+   two B142 controls (`verify-now`, `toggle`), 11 registrations — moved to
+   `routes_admin_backup.go`; `registerRoutes()` is **616** lines. The two comments that explain
+   WHY a control exists travelled with their routes: the S3 stream closes the gap where the
+   operator had to `aws s3 cp` the archive down and re-upload it to the restore form, and
+   "Verify now" replaced hand-running `scripts/verify_backup.sh` on the VM. No contract needed
+   renegotiating — B103 and B142 already read this surface through `gosurface`, and they were
+   run in the same commit (13/0 and 0). Running total: **150 routes in ten registry files**.
+   **What is left:** 122 `mux.Handle(` lines in `routes.go` (two of them commented
+   examples), and the non-route wiring in that function — `dbmigrate.SetCurrentClaims`,
+   the middleware construction — stays by design; the next candidates are `/admin/devices`
+   (10) and `/admin/database` (11, minus its wiring) — same rule: one group at a time, the parameter
    list derived by the compiler, lines moved verbatim, budget lowered in the same commit.
 3. **B529: three rule templates → partials** (`exit_rules.html` 1 609, `admin/exit_nodes.html`
    1 397, `admin/exit_rules.html` 1 097). Templates are parsed as a set, so `{{define}}` blocks

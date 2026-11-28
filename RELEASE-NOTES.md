@@ -1,5 +1,52 @@
 # Skygate release notes
 
+## v1.5.280 — `/admin/backup` уехало в свой реестр: `registerRoutes()` 643 → 616
+
+**Date:** 2026-11-29 · **Base:** `v1.5.279` → this tag · **Compatibility:** без миграций.
+
+### Что теперь (B528, шаг 9)
+
+`cmd/skygate/routes_admin_backup.go` — **11** регистраций, переехавших дословно: страница
+`/admin/backup`, четыре легаси-действия, которые старше формы места назначения (`save`,
+`restore`, `download` и поток S3 `download-s3`), пара `config` (GET+POST), проверка
+соединения `test`, ручной `run` и две кнопки B142 (`verify-now` и `toggle`).
+
+`registerRoutes()` = **616 строк**, бюджет B525 снижен в том же коммите, `mux.Handle` по
+пакету — по-прежнему **279**.
+
+### Строка маршрута не объясняет, зачем контрол существует
+
+Два комментария уехали вместе со своими маршрутами: поток S3 закрывает дыру, где оператору
+приходилось вручную делать `aws s3 cp` (или `mc cp`) архива и заново загружать его в форму
+restore; «Verify now» появился потому, что проверка до B142 означала ручной запуск
+`scripts/verify_backup.sh` на VM. В реестре причины стоят рядом с кнопками, а не в истории.
+
+### Контрактам не пришлось учить новые имена
+
+B103 и B142 — единственные контракты, читавшие маршруты бэкапа, — уже читают ПОВЕРХНОСТЬ
+пакета (`gosurface SKY_MAIN cmd/skygate/*.go`), а не файл, поэтому чистый перенос не
+покраснил ни одного из них: проверено прогоном в том же коммите (B103 13/0, B142 0).
+Остальные маршруты этой семьи не искал ни один контракт по имени файла.
+
+### Проверено
+
+* `bash scripts/check_b528_route_registries.sh` — 6 PASS / 0 FAIL (A1 печатает 616, C2
+  знает двенадцать семейств);
+* `bash scripts/check_b525_complexity_ratchet.sh` — 8 PASS / 0 FAIL;
+* `bash scripts/check_b339_refactor_surface_contracts.sh` — 39 PASS / 0 FAIL;
+* `bash scripts/check_b103.sh` — 13 PASS / 0 FAIL; `bash scripts/check_b142.sh` — 0;
+* `go build ./...`, `go vet ./cmd/skygate/`, `gofmt -l cmd/skygate` — чисто.
+
+### Итог программы B528
+
+`registerRoutes()` **1 109 → 616** (44 % функции), **150** маршрутов в десяти реестрах.
+В `routes.go` осталось 122 строки с `mux.Handle(` (две из них — комментарии-примеры);
+следующие кандидаты: `/admin/devices` (10) и `/admin/database` (11 минус проводка
+`dbmigrate.SetCurrentClaims`). Открытые пункты программы: B529 (три шаблона правил →
+partials), B530 (граница слоя данных) и остаток B532 (`cluster.go` 1 618,
+`reconciler.go` 1 601).
+
+
 ## v1.5.279 — `/admin/ha` уехало в свой реестр: `registerRoutes()` 663 → 643
 
 **Date:** 2026-11-28 · **Base:** `v1.5.278` → this tag · **Compatibility:** без миграций.
