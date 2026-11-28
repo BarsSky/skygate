@@ -25,6 +25,8 @@
 set -uo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
+. "$REPO/scripts/lib/gosurface.sh"
+gosurface_reconciler RECON
 
 PASS=0
 FAIL=0
@@ -34,7 +36,7 @@ bad() { echo "  FAIL  $1"; FAIL=$((FAIL+1)); }
 # --- A. Source contracts ---
 
 # A.1 PreferredExitReconcilerLive() function exists
-if grep -qE '^func PreferredExitReconcilerLive' internal/feature/exit_rules/reconciler.go 2>/dev/null; then
+if grep -qE '^func PreferredExitReconcilerLive' "$RECON" 2>/dev/null; then
     ok "A.1 PreferredExitReconcilerLive() function defined"
 else
     bad "A.1 PreferredExitReconcilerLive() function missing"
@@ -43,14 +45,14 @@ fi
 # A.2 default-true: the new logic returns true for unset env
 # (look for the pattern that returns true without checking
 # the env var, OR a comment that says "default: true")
-if awk '/^func PreferredExitReconcilerLive/,/^}/' internal/feature/exit_rules/reconciler.go 2>/dev/null | grep -qE 'Default: true|B237\.7.*default'; then
+if awk '/^func PreferredExitReconcilerLive/,/^}/' "$RECON" 2>/dev/null | grep -qE 'Default: true|B237\.7.*default'; then
     ok "A.2 default is TRUE (B237.7 fix: 'Default: true' comment in source)"
 else
     bad "A.2 default must be TRUE (B237.7 fix)"
 fi
 
 # A.3 explicit opt-out list: false, 0, no, off (case-insensitive)
-if awk '/^func PreferredExitReconcilerLive/,/^}/' internal/feature/exit_rules/reconciler.go 2>/dev/null | grep -qE '"false".*"0".*"no".*"off"'; then
+if awk '/^func PreferredExitReconcilerLive/,/^}/' "$RECON" 2>/dev/null | grep -qE '"false".*"0".*"no".*"off"'; then
     ok "A.3 opt-out: false/0/no/off all return false (B237.7 contract)"
 else
     bad "A.3 opt-out values: 'false', '0', 'no', 'off' must all be honored"
@@ -59,14 +61,14 @@ fi
 # A.4 the old broken default-removed check is GONE (no
 # more 'v == "true" || v == "1" || v == "yes"' without the
 # opt-out prefix)
-if awk '/^func PreferredExitReconcilerLive/,/^}/' internal/feature/exit_rules/reconciler.go 2>/dev/null | grep -qE 'v == "true" \|\| v == "1" \|\| v == "yes"'; then
+if awk '/^func PreferredExitReconcilerLive/,/^}/' "$RECON" 2>/dev/null | grep -qE 'v == "true" \|\| v == "1" \|\| v == "yes"'; then
     bad "A.4 OLD broken default-true-only check still present (must be replaced with the B237.7 opt-out prefix)"
 else
     ok "A.4 old broken default-true-only check is GONE (B237.7 fix applied)"
 fi
 
 # A.5 PlanDevicePrefChange pure function still exists
-if grep -qE '^func PlanDevicePrefChange' internal/feature/exit_rules/reconciler.go 2>/dev/null; then
+if grep -qE '^func PlanDevicePrefChange' "$RECON" 2>/dev/null; then
     ok "A.5 PlanDevicePrefChange pure function preserved (B237.7 didn't touch it)"
 else
     bad "A.5 PlanDevicePrefChange missing (B237.7 regression)"

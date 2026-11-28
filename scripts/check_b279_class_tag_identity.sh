@@ -62,7 +62,8 @@ KIND=internal/db/tag_kind.go
 PREFS=internal/db/exit_node_prefs.go
 NOM=internal/db/node_owner_map.go
 CHECK=internal/feature/exit_rules/preferred_check.go
-RECON=internal/feature/exit_rules/reconciler.go
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
+gosurface_reconciler RECON
 HYG=internal/feature/exit_rules/pref_hygiene.go
 # sync.go was split three ways (2026-10-08, pure move); route advertisement
 # lives in sync_routes.go.

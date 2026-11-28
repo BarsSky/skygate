@@ -72,7 +72,8 @@ SVC=internal/feature/exit_rules/form_my.go
 # call-site operands below read the new file.
 SVC_RULES=internal/feature/exit_rules/form_my_rules.go
 ADMIN=internal/feature/exit_rules/form_admin.go
-RECON=internal/feature/exit_rules/reconciler.go
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
+gosurface_reconciler RECON
 INDEX=internal/feature/exit_rules/approved_routes_index.go
 CAT=internal/i18n/catalog_exit_rules.go
 

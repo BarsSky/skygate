@@ -48,7 +48,8 @@ bad()  { printf '  \033[31mFAIL\033[0m %s\n' "$*" >&2; FAIL=$((FAIL+1)); }
 skip() { printf '  \033[33mSKIP\033[0m %s\n' "$*"; SKIP=$((SKIP+1)); }
 hdr()  { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
-REC="$REPO_ROOT/internal/feature/exit_rules/reconciler.go"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
+gosurface_reconciler REC
 HELPER="$REPO_ROOT/internal/db/device_rule_owner_b341.go"
 UNIT="$REPO_ROOT/internal/feature/exit_rules/reconciler_b341_test.go"
 DBUNIT="$REPO_ROOT/internal/db/device_rule_owner_b341_test.go"
@@ -115,13 +116,14 @@ fi
 
 hdr "C. non-blocking (nothing that works today may change)"
 
-# Scoped to reconciler.go on purpose: reconciler_rename.go (B231) DOES rewrite
+# Scoped to the reconciler SURFACE on purpose (reconciler_plan/liveness/run/apply.go —
+# reconciler.go before B532 step 2 split it): reconciler_rename.go (B231) DOES rewrite
 # device_rules, and that is its documented job — it migrates the operator's rules
 # when a device is renamed in headscale. What must never happen is the B341 path
 # (the preference derivation) touching the rule list, because the operator's rules
 # are the source of intent (B274: "device rule lists are never rewritten").
 if grep -qE 'UPDATE[[:space:]]+device_rules|DELETE[[:space:]]+FROM[[:space:]]+device_rules|INSERT[[:space:]]+INTO[[:space:]]+device_rules' "$REC" 2>/dev/null; then
-  bad "C1: reconciler.go writes device_rules — the B341 derivation must only write device_exit_node_prefs"
+  bad "C1: the reconciler surface writes device_rules — the B341 derivation must only write device_exit_node_prefs"
 else
   ok "C1: the B341 path never writes device_rules (only reconciler_rename.go does, by B231 design)"
 fi
@@ -203,7 +205,7 @@ else
   else
     bad "D4: the collector regression test fails: $(printf '%s' "$OUT" | tail -3)"
   fi
-  if grep -q 'AN EMPTY exit_node_id IS NOT A RELAY' internal/feature/exit_rules/reconciler.go; then
+  if grep -q 'AN EMPTY exit_node_id IS NOT A RELAY' "$REC"; then
     ok "D5: the empty-group skip is present in the collector loop (with the measurement that motivated it)"
   else
     bad "D5: the collector counts the empty exit_node_id group as a relay again — the derive branch becomes unreachable"

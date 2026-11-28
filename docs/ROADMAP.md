@@ -343,6 +343,7 @@ own detector on planted violations**.
 
 ### 4.1 Recorded 2026-11-15 — the migration's two live findings
 
+**SHIPPED in v1.5.282:** B532 step 2 — `internal/feature/exit_rules/reconciler.go` (1 601 lines, the preferred-exit reconciler) split BY SECTION into `reconciler_plan.go` (781: the change/state types and the pure planner), `reconciler_liveness.go` (204: live gate, alert throttle, notifier, relay health), `reconciler_run.go` (357: the pass and its state collection) and `reconciler_apply.go` (259: the write/audit/notify tail); same package, no identifier moved, lines moved verbatim. The register drops to four files. This was the row's most expensive part: FOURTEEN shell contracts and ONE Go test read the file BY NAME, and all of them now read the reconciler SURFACE through `gosurface_reconciler` — an explicit four-file list, not a glob, because the package also carries `reconciler_rename.go` and B341's contract is exactly that the preference derivation never writes `device_rules` while the rename pass legitimately does. The Go test (`TestB319_RuleLookupDoesNotCompareIntegerWithTextColumn`) concatenates the package surface too instead of `os.ReadFile("reconciler.go")`. The B532 contract gained row E: the old file is gone, the four sections are tracked, together they carry 1 628 lines (the original 1 601 plus package/import blocks) and the B229 surface is intact.
 **SHIPPED in v1.5.281:** B528 steps 10-11 — two families in one release because they are the same kind of move and the same measurement. `/admin/devices` (11 registrations: the page, the node tag pair, the seven admin writes and the admin preferred-exit override — a SET of routes rather than a neighbourhood, which is why that registry needs `mySvc` as a fourth parameter) and `/admin/database` (13 registrations in TWO runs: the page, the cross-backend conversion, Test/Edit DSN, apply-default, the Patroni failover pair and the six-registration migrate workflow, whose `dbmigrate` WIRING deliberately stayed in `registerRoutes`). `registerRoutes()` 616 → **490**, budget lowered in the same commit. The package `mux.Handle` total is 279 → **278** because the devices move removed one STALE COMMENTED pointer line that C1 counts — no registration was lost, and C2 pins every family by count. B195/B197/B198/B198.1/B214/B219/B220/B373/B169/B257 already read the package surface through `gosurface`, so nothing was renegotiated. Programme total: 174 routes in twelve registry files, `registerRoutes()` 1 109 → 490.
 **SHIPPED in v1.5.280:** B528 step 9 — the `/admin/backup` family (11 registrations: the backup page, the four legacy actions that predate the destination/schedule form, the destination/schedule config pair, the connection test, the manual run and the two B142 controls) moved VERBATIM into `cmd/skygate/routes_admin_backup.go`; `registerRoutes()` 643 → **616**, budget lowered in the same commit, total `mux.Handle` across the package still 279. The comments that say WHY a control exists travelled with their routes (the S3 stream and «Verify now»), and no contract needed renegotiating — B103 and B142 already read the package surface through `gosurface`. Programme total: 150 routes in ten registry files, `registerRoutes()` 1 109 → 616.
 **SHIPPED in v1.5.279:** B528 step 8 — the `/admin/ha` family (12 registrations: the chain editor page and its eleven writes) moved VERBATIM into `cmd/skygate/routes_admin_ha.go`; `registerRoutes()` 663 → **643**, budget lowered in the same commit, total `mux.Handle` still 279. The page and its writes lived in two different runs of `routes.go`; the registry keeps them together because every write serves that page. Programme total: 128 routes in eleven registries, `registerRoutes()` 1 109 → 643.
@@ -853,9 +854,23 @@ being paid down in blocks with a ratchet instead of a big-bang rewrite.
    today five files: `catalog_admin.go` (i18n DATA, deliberately not split), `cluster.go`,
    `reconciler.go`, `migrations_pg.go`, `migrations_sqlite.go` — and a NEW file over the line needs
    a deliberate edit here, the same principle as the B525 budget and the B337 gofmt ratchet.
-   **What is left:** `cluster.go` (1 618), `reconciler.go` (1 601), the two migration files (data)
-   and the three rule templates (§3 above); the Go test that greps a single file
-   (`TestRunGitArgsShape_UpdateFetchHasForce`) now reads the package too.
+   **Step 2 landed in v1.5.282:** `internal/feature/exit_rules/reconciler.go` **1 601 → four
+   section files** — `reconciler_plan.go` (781: the change/state types and the pure
+   `PlanDevicePrefChange`), `reconciler_liveness.go` (204: the live gate, the alert throttle, the
+   notifier and relay health), `reconciler_run.go` (357: `ReconcileDeviceExitNodePrefs` and
+   `collectDevicePrefState`) and `reconciler_apply.go` (259: the write/audit/notify tail). Same
+   package, no identifier moved. This was the register's most expensive row because FOURTEEN shell
+   contracts and one Go test read the file BY NAME (the B339 class at scale): they now read the
+   reconciler SURFACE through a new `gosurface_reconciler` helper in `scripts/lib/gosurface.sh`,
+   whose explicit four-file list is deliberately NOT a `reconciler_*.go` glob — the package also
+   carries `reconciler_rename.go`, and B341's contract is precisely that the PREFERENCE derivation
+   never writes `device_rules` while the rename pass legitimately does, so the exclusion is spelled
+   once in the helper. The Go test (`TestB319_RuleLookupDoesNotCompareIntegerWithTextColumn`) now
+   concatenates the package surface instead of `os.ReadFile("reconciler.go")`, and contract B532
+   gained row E (old file gone, four sections tracked, 1 628 lines carried, B229 surface intact).
+   **What is left:** `cluster.go` (1 618 — the biggest remaining row; its ~13 contracts read the
+   file by name and need the same surface treatment), the two migration files (DATA, deliberately
+   not split) and the three rule templates (§3 above).
 
 ### The rule that keeps it honest
 

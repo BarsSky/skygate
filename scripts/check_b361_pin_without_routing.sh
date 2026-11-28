@@ -68,7 +68,8 @@ OWNERSHIP="$REPO_ROOT/internal/acl/acl_relay_ownership_b361.go"
 ACLGRANT="$REPO_ROOT/internal/acl/acl_generate_via.go"
 ACLHEALTH="$REPO_ROOT/internal/acl/acl_relay_health_b356.go"
 ACLTEST="$REPO_ROOT/internal/acl/acl_b361_test.go"
-REC="$REPO_ROOT/internal/feature/exit_rules/reconciler.go"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
+gosurface_reconciler REC
 STALE="$REPO_ROOT/internal/feature/exit_rules/pref_staleness_b356.go"
 REAPPLY="$REPO_ROOT/internal/feature/exit_rules/pref_reapply_b361.go"
 # sync.go was split three ways (2026-10-08, pure move); the shared apply
@@ -355,7 +356,7 @@ else
   if [ -z "$GOFMT_BIN" ]; then
     skip "F7: gofmt is not reachable — the B337 ratchet covers these files on the VM"
   else
-    DRIFT="$("$GOFMT_BIN" -l internal/acl/acl_relay_ownership_b361.go internal/acl/acl_b361_test.go internal/acl/acl_generate_via.go internal/feature/exit_rules/reconciler.go internal/feature/exit_rules/pref_staleness_b356.go internal/feature/exit_rules/pref_reapply_b361.go internal/feature/exit_rules/pref_reapply_b361_test.go internal/feature/exit_rules/sync.go internal/feature/admin/exit_nodes_stale_prefs_b356.go internal/feature/admin/exit_nodes_stale_prefs_b356_test.go internal/feature/admin/exit_nodes_page.go internal/feature/my/device_exit_pin_b361.go internal/feature/my/device_exit_pref.go internal/feature/my/exit_nodes.go internal/feature/exit_rules/reconciler_b356_test.go internal/feature/exit_rules/reconciler_b356_collector_test.go internal/handlers/exit_nodes_render_test.go internal/handlers/exit_nodes_user_render_test.go internal/i18n/catalog_exit_nodes.go "$MAINFILE_REL" 2>&1)"
+    DRIFT="$("$GOFMT_BIN" -l internal/acl/acl_relay_ownership_b361.go internal/acl/acl_b361_test.go internal/acl/acl_generate_via.go internal/feature/exit_rules/reconciler_plan.go internal/feature/exit_rules/reconciler_liveness.go internal/feature/exit_rules/reconciler_run.go internal/feature/exit_rules/reconciler_apply.go internal/feature/exit_rules/pref_staleness_b356.go internal/feature/exit_rules/pref_reapply_b361.go internal/feature/exit_rules/pref_reapply_b361_test.go internal/feature/exit_rules/sync.go internal/feature/admin/exit_nodes_stale_prefs_b356.go internal/feature/admin/exit_nodes_stale_prefs_b356_test.go internal/feature/admin/exit_nodes_page.go internal/feature/my/device_exit_pin_b361.go internal/feature/my/device_exit_pref.go internal/feature/my/exit_nodes.go internal/feature/exit_rules/reconciler_b356_test.go internal/feature/exit_rules/reconciler_b356_collector_test.go internal/handlers/exit_nodes_render_test.go internal/handlers/exit_nodes_user_render_test.go internal/i18n/catalog_exit_nodes.go "$MAINFILE_REL" 2>&1)"
     if [ -z "$DRIFT" ]; then
       ok "F7: every file this block created or touched is gofmt-clean (B337 ratchet)"
     else
