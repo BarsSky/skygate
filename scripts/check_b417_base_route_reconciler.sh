@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env bash
+#!/usr/bin/env bash
 # check_b417_base_route_reconciler.sh
 #
 # 2026-10-24 (B417) — SKYGATE MUST FINISH WHAT IT STARTED, WITHOUT A BUTTON.

@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env bash
+#!/usr/bin/env bash
 # check_b273_exit_node_truth.sh
 #
 # 2026-09-19 (B273) — the exit-node health monitor and the admin page must agree
