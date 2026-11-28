@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+﻿#!/usr/bin/env bash
 # check_b273_exit_node_truth.sh
 #
 # 2026-09-19 (B273) — the exit-node health monitor and the admin page must agree
@@ -81,7 +81,8 @@ BOT=internal/telegram/commands_exit_node_health.go
 hdr "B273 — exit-node health tells the truth (one predicate, named reasons)"
 
 # --- A: one definition of "exit node" ----------------------------------------
-if grep -q 'func (m \*ExitNodeMonitor) computeSnapshot(n headscale.NodeView, now time.Time) (db.ExitNodeHealth, bool)' "$MON"; then
+# B538: the signature gained the relay's IPv6 verdict (third argument); the invariant is unchanged — computeSnapshot still answers "is this an exit node at all".
+if grep -q 'func (m \*ExitNodeMonitor) computeSnapshot(n headscale.NodeView, now time.Time, uplink headscale.UplinkVerdict) (db.ExitNodeHealth, bool)' "$MON"; then
   ok "A.1 computeSnapshot reports whether the node is an exit node at all"
 else
   bad "A.1 computeSnapshot must return (db.ExitNodeHealth, bool)"

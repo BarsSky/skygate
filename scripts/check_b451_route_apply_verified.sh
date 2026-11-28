@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+﻿#!/usr/bin/env bash
 # check_b451_route_apply_verified.sh — B451 (2026-10-30)
 #
 # «что за проблемные статусы 117 штук — при этом правила работают … никакие действия с панелью не
@@ -55,7 +55,7 @@ case "$GOFMT_OUT" in
   "") ok "A1: the touched Go files are gofmt-clean" ;;
   *)  bad "A1: not gofmt-clean: $GOFMT_OUT" ;;
 esac
-if has "$ROUTES" 'verifyRoutesOnNode(keyPath, host, port, jumpTarget, nodeHostname, routes, acceptRoutes)'; then
+if has "$ROUTES" 'verifyRoutesOnNode(keyPath, host, port, jumpTarget, nodeHostname, routes, acceptRoutes, hasIPv6)'; then
   ok "A2: a successful `set` is followed by a read-back ON the node"
 else
   bad "A2: the apply still returns success on the ssh exit status alone (the reported bug)"
