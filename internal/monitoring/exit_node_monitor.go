@@ -288,6 +288,11 @@ func (m *ExitNodeMonitor) tick(ctx context.Context) error {
 	// stops being an exit node (untagged AND no longer advertising the
 	// base routes) has its row removed here, which also removes it from
 	// the 0-healthy banner's denominator.
+	// B538 (2026-11-28): refresh each skygate-registered relay's IPv6 verdict BEFORE
+	// the snapshot pass, so the ladder can tell "healthy" from "promises IPv6 it
+	// cannot deliver". The probes are bounded (ssh ConnectTimeout=10) and only touch
+	// relays headscale reports online.
+	uplinkByHost := m.refreshUplinkVerdicts(nodes)
 	liveIDs := make(map[string]struct{}, len(nodes))
 	for _, n := range nodes {
 		liveIDs[n.ID] = struct{}{}
@@ -299,7 +304,7 @@ func (m *ExitNodeMonitor) tick(ctx context.Context) error {
 			}
 			continue
 		}
-		snapshot, isExit := m.computeSnapshot(n, now)
+		snapshot, isExit := m.computeSnapshot(n, now, uplinkByHost[strings.ToLower(strings.TrimSpace(n.Hostname))])
 		if !isExit {
 			continue
 		}
@@ -428,7 +433,7 @@ func (m *ExitNodeMonitor) tick(ctx context.Context) error {
 // predicate ListExitNodes uses to build /my/exit-nodes — so the
 // admin page and the user page can no longer disagree about
 // whether a node is an exit node at all.
-func (m *ExitNodeMonitor) computeSnapshot(n headscale.NodeView, now time.Time) (db.ExitNodeHealth, bool) {
+func (m *ExitNodeMonitor) computeSnapshot(n headscale.NodeView, now time.Time, uplink headscale.UplinkVerdict) (db.ExitNodeHealth, bool) {
 	if !n.IsExitNode {
 		return db.ExitNodeHealth{}, false
 	}
@@ -509,11 +514,35 @@ func (m *ExitNodeMonitor) computeSnapshot(n headscale.NodeView, now time.Time) (
 	// The pre-B273 ladder put `!hasTag` into the offline bucket
 	// (case !online || !hasTag → "offline"), which reported a
 	// working untagged relay as "не работает".
+	// B538 (2026-11-28): ADVERTISING ::/0 WITHOUT AN IPv6 UPLINK IS NOT HEALTHY.
+	//
+	// The relay looks perfect from headscale's side — online, ::/0 advertised and
+	// approved — and that is exactly the trap: the route is a promise the host cannot
+	// keep. Clients send their IPv6 into the tunnel and it dies there (live: `aisha`,
+	// `Ip6OutNoRoutes` 36 627; a 5G phone lost Instagram while every v4 app worked,
+	// because Meta is v6-first and does not fall back quickly).
+	//
+	// The verdict comes from the monitor's own probe (see refreshUplinkVerdicts), and
+	// only a POSITIVE "no" is treated as degraded: unknown must not accuse a relay.
+	advertisesV6Base := false
+	for _, r := range n.AvailableRoutes {
+		if strings.TrimSpace(r) == headscale.ExitV6BaseRoute {
+			advertisesV6Base = true
+			break
+		}
+	}
+	v6BlackHole := advertisesV6Base && uplink == headscale.UplinkNo
+
 	var state string
 	switch {
 	case !online:
 		state = "offline"
 	case !approvedV4:
+		state = "degraded"
+	case v6BlackHole:
+		// Same bucket as an unapproved default: from a client's point of view the
+		// relay is unusable for the family it promised. The page names the reason
+		// (B538 banner) so this does not read as "the relay is down".
 		state = "degraded"
 	case !hasTag:
 		state = "untagged"
@@ -676,4 +705,73 @@ func formatAlert(sc db.ExitNodeStateChange) string {
 		return fmt.Sprintf("🛰️ exit-node %s: %s → %s (%s, %s)", sc.Hostname, sc.FromState, sc.ToState, sc.Note, ts)
 	}
 	return fmt.Sprintf("🛰️ exit-node %s: %s → %s (%s)", sc.Hostname, sc.FromState, sc.ToState, ts)
+}
+
+// probeRelayUplinkFn is headscale.ProbeIPv6, injectable so the monitor's tests never
+// dial a VPS (the same pattern the route ladder uses for its runner).
+var probeRelayUplinkFn = headscale.ProbeIPv6
+
+// refreshUplinkVerdicts asks every ONLINE skygate-registered relay whether it can
+// actually route IPv6, stores the tri-state verdict in exit_servers.ipv6_uplink and
+// returns it keyed by lower-cased hostname for the snapshot pass (B538).
+//
+// WHY HERE AND NOT ON THE PAGE. /admin/exit-nodes renders on demand; ssh-ing to four
+// relays in four countries while the operator waits would make the page's latency a
+// function of VPS health. The monitor already walks the same rows on a timer, so it
+// owns the probe and the page reads a column.
+//
+// WHAT THIS FUNCTION MUST NOT DO: turn "I could not ask" into "no". An offline relay
+// is skipped (its stored verdict stands — it is not evidence about the host), and a
+// failed probe keeps the previous verdict instead of wiping it. Only a definitive
+// `UplinkNo` from the host may withhold `::/0`.
+func (m *ExitNodeMonitor) refreshUplinkVerdicts(nodes []headscale.NodeView) map[string]headscale.UplinkVerdict {
+	out := make(map[string]headscale.UplinkVerdict, len(nodes))
+	rows, err := db.ListExitServers(m.DB.Current())
+	if err != nil {
+		log.Printf("exit-node-monitor: B538 uplink: ListExitServers: %v", err)
+		return out
+	}
+	if len(rows) == 0 {
+		return out
+	}
+	online := make(map[string]bool, len(nodes))
+	for _, n := range nodes {
+		if n.Online {
+			online[strings.ToLower(strings.TrimSpace(n.Hostname))] = true
+		}
+	}
+	for _, r := range rows {
+		key := strings.ToLower(strings.TrimSpace(r.Hostname))
+		stored := headscale.UplinkVerdict(r.IPv6Uplink)
+		if !online[key] {
+			out[key] = stored
+			continue
+		}
+		sshInfo, serr := db.LookupExitServerSSH(m.DB.Current(), r.Hostname)
+		if serr != nil {
+			out[key] = stored
+			continue
+		}
+		verdict, perr := probeRelayUplinkFn(r.Hostname, sshInfo.Target, sshInfo.KeyPath)
+		if perr != nil {
+			// Unreadable ≠ "no". Keep what we knew; only a relay we never learned
+			// anything about stays Unknown (which never accuses it).
+			verdict = stored
+			if stored == headscale.UplinkUnknown {
+				verdict = headscale.UplinkUnknown
+			}
+			if stored == headscale.UplinkUnknown {
+				log.Printf("exit-node-monitor: B538 uplink probe for %s failed (%v) — verdict stays unknown (::/0 is not withdrawn on a guess)", r.Hostname, perr)
+			}
+		}
+		out[key] = verdict
+		if int(verdict) == r.IPv6Uplink {
+			continue
+		}
+		log.Printf("exit-node-monitor: B538 %s IPv6 uplink: %s → %s", r.Hostname, stored, verdict)
+		if uerr := db.SetExitServerIPv6Uplink(m.DB.Current(), r.Hostname, int(verdict)); uerr != nil {
+			log.Printf("exit-node-monitor: B538 store uplink verdict for %s: %v", r.Hostname, uerr)
+		}
+	}
+	return out
 }

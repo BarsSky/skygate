@@ -28,8 +28,39 @@ import (
 // operator does not reach for the button.
 const BaseRouteReconcileInterval = 2 * time.Minute
 
-// baseRoutes are the ONLY routes this pass will ever approve.
-var baseRoutes = []string{"0.0.0.0/0", "::/0"}
+// B538 (2026-11-28): ONLY WHAT THE RELAY ACTUALLY ADVERTISES.
+//
+// `baseRoutes` used to be a constant pair and the repair decision demanded approval of
+// BOTH halves. A relay without an IPv6 uplink no longer advertises `::/0` (see
+// internal/headscale/route_args.go), so that demand could never be satisfied: the pass
+// would log a "needs repair" verdict on every tick and, worse, would ask headscale to
+// approve a route the node does not advertise — an error about a route nobody serves.
+var baseRoutes = []string{headscale.ExitV4BaseRoute, headscale.ExitV6BaseRoute}
+
+// advertisedBaseRoutes is the intersection of the base pair with what THIS node
+// advertises. It is the only list this pass may approve.
+func advertisedBaseRoutes(n headscale.NodeView) []string {
+	out := make([]string, 0, len(baseRoutes))
+	for _, r := range baseRoutes {
+		if containsRoute(n.AvailableRoutes, r) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// unapprovedBaseRoutes lists the base routes the node advertises but headscale has not
+// approved. Empty means "nothing to repair".
+func unapprovedBaseRoutes(n headscale.NodeView) []string {
+	advertised := advertisedBaseRoutes(n)
+	out := make([]string, 0, len(advertised))
+	for _, r := range advertised {
+		if !containsRoute(n.ApprovedRoutes, r) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
 
 // baseRouteRepairDecision is the pure decision: repair only when the node belongs to
 // an exit_servers row (skygate-registered), is online, advertises a base route, and
@@ -44,10 +75,7 @@ func baseRouteRepairDecision(rowHost string, n headscale.NodeView) bool {
 	if !n.Online {
 		return false
 	}
-	if !containsRoute(n.AvailableRoutes, "0.0.0.0/0") && !containsRoute(n.AvailableRoutes, "::/0") {
-		return false
-	}
-	return !containsRoute(n.ApprovedRoutes, "0.0.0.0/0") || !containsRoute(n.ApprovedRoutes, "::/0")
+	return len(unapprovedBaseRoutes(n)) > 0
 }
 
 func containsRoute(routes []string, want string) bool {
@@ -118,7 +146,7 @@ func (s *Service) RunBaseRouteReconcile() (inspected, repaired int) {
 			if perr != nil {
 				continue
 			}
-			approved, aerr := hs.ApproveRoutesForNodeID(id, baseRoutes)
+			approved, aerr := hs.ApproveRoutesForNodeID(id, unapprovedBaseRoutes(n))
 			if aerr != nil {
 				if baseRouteState.shouldLog(row.Hostname, time.Now()) {
 					log.Printf("[b417] base-route approve %s (id=%d) failed: %v", row.Hostname, id, aerr)

@@ -397,6 +397,49 @@ See also [`README.md`](README.md), [`internals.md`](internals.md).
 
 ---
 
+## 11. Exit nodes, prefixes and the client's own routing (B538)
+
+**A relay without a working IPv6 uplink must not advertise `::/0`. The symptom is not
+"the relay is down" — it is "one app does not work on one device".**
+
+Measured 2026-11-28 on the reference install. The operator reported «недоступен
+инстаграм для устройства `s24-fe--ned`, у других приложений всё работает». The chain,
+as it actually was:
+
+1. The phone was on **5G**, so Android had a global IPv6 address and a v6 default route.
+2. Its exit node was the relay **`aisha`** (HOSTKEY, TR): `enp1s0 156.67.63.133/24`, **no
+   global IPv6 at all**, `ip -6 route show default` empty, `curl -6` → `000`.
+3. `aisha` still advertised `::/0`, because `ExitNodeBaseRoutes` prepended both base
+   routes unconditionally and headscale's `policy.auto_approve.routes` approves `::/0`.
+4. The client believed the advertisement and sent its whole IPv6 into the tunnel; the
+   relay dropped it — `Ip6OutNoRoutes` was **36 627** and climbing.
+5. Instagram/Meta is **IPv6-first** (`i.instagram.com` has an AAAA record) and its client
+   stack hangs on a black-holed v6 connection instead of falling back quickly, so the app
+   showed «Не удалось обновить ленту». YouTube and Telegram fell back to IPv4 and worked
+   through the SAME relay.
+
+Two false trails cost hours and are worth remembering:
+
+- the **split-tunnel list in the Tailscale Android app is an EXCLUSION list** («route all
+  apps, minus these»); an include-only list requires MDM (`IncludedPackageNames`), so
+  "I added Instagram to the list" means *Instagram bypasses the tailnet*, not "it is
+  tunneled". A phone that works (`skybars-1`) proved nothing about the relay: it simply
+  was not on a v6-enabled network.
+- peer byte counters cannot tell "tunnels but the app fails" from "does not tunnel"; they
+  only show that *something* flows. Here the counters were 0 for `aisha` at first, then
+  9–25 MB once the apps were used — the answer came from `Ip6OutNoRoutes` and from
+  `curl -6` on the relay, not from the byte totals.
+
+**Fix:** `ExitNodeBaseRoutesFor(hasIPv6)` — `::/0` is advertised only when the host has a
+global address **and** a v6 default route, probed over the same transport the route sync
+uses (`UplinkProbeCommand`); an unreadable answer keeps the old behaviour (never strip a
+working relay's v6 default on a guess). **Guards:** B538's contract
+(`scripts/check_b538_relay_ipv6.sh`), `exit_servers.ipv6_uplink` (v0.86 tri-state, written
+by the exit-node monitor and read by `/admin/exit-nodes` without ssh), `degraded` in the
+B273 ladder when a relay advertises `::/0` without being able to route it, the b417 pass
+approving only the base routes a relay actually advertises, and the B451 read-back
+verification receiving the same verdict so a correct apply cannot be reported as wrong.
+
 ## Rejected / abandoned approaches
 
 - **PG-only (SQLite removed)** — v1.3.0 removed SQLite and v1.5.4 restored it; do not delete a working backend to add a second. Also rejected: build tags for dialect selection, treating SQLite as second-class, and hiding PG-only features in the UI instead of showing an explicit "requires PostgreSQL" message.

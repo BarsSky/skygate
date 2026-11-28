@@ -19,6 +19,7 @@ package headscale
 
 import (
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -409,6 +410,27 @@ func (c *Client) SetAdvertisedRoutes(nodeHostname string, routes []string, accep
 	if problem := SSHKeyProblem(keyPath); problem != "" {
 		return "", fmt.Errorf("SetAdvertisedRoutes(%s): %s — %s", nodeHostname, problem, SSHKeyFixHint(keyPath))
 	}
+	// B538 (2026-11-28): ASK THE RELAY ABOUT IPv6 BEFORE CHOOSING THE BASE PAIR.
+	//
+	// The base pair used to be unconditional, so a v4-only relay advertised ::/0,
+	// headscale approved it, and every client's IPv6 entered the tunnel and died
+	// there (live: `aisha`, Ip6OutNoRoutes 36 627; the phone on 5G lost Instagram
+	// while the v4 apps kept working — see route_args.go). The probe rides the SAME
+	// ssh argv the apply is about to use (same target, key and jump hop), so its
+	// answer describes exactly the host the command lands on.
+	//
+	// An UNKNOWN answer deliberately keeps the pre-B538 behaviour (advertise ::/0):
+	// "we could not ask" must not silently strip a working relay's IPv6 default,
+	// while a positive "no" must.
+	probeHost, probePort := splitSSHTarget(target)
+	uplink, uplinkProblem := probeRelayUplink(keyPath, probeHost, probePort, jumpTarget)
+	hasIPv6 := uplink.HasIPv6()
+	switch {
+	case uplinkProblem != "":
+		log.Printf("SetAdvertisedRoutes(%s): IPv6-uplink probe failed (%s) — assuming the relay HAS IPv6 and advertising ::/0 as before (B538)", nodeHostname, uplinkProblem)
+	case uplink == UplinkNo:
+		log.Printf("SetAdvertisedRoutes(%s): relay reports NO IPv6 uplink — advertising 0.0.0.0/0 only, ::/0 withheld (B538: a v6 default from a v4-only relay black-holes every client's IPv6)", nodeHostname)
+	}
 	// Always keep 0.0.0.0/0 and ::/0 advertised so the node stays a usable
 	// exit node. `tailscale set --advertise-routes=` replaces the list, so
 	// any call without these bases would silently strip the exit-node
@@ -417,7 +439,7 @@ func (c *Client) SetAdvertisedRoutes(nodeHostname string, routes []string, accep
 	// (see route_args.go) so the SSH invocation below stays narrowly
 	// focused on actually placing the command. Any future change to the
 	// tailscale flag set belongs in the helper, not here.
-	cmd := BuildTailscaleSetCommand(routes, acceptRoutes)
+	cmd := BuildTailscaleSetCommand(routes, acceptRoutes, hasIPv6)
 	// BatchMode=yes: never prompt for a password / passphrase. The
 	// skygate process runs headless in a container — an interactive
 	// prompt would hang the entire sync goroutine until docker
@@ -451,7 +473,7 @@ func (c *Client) SetAdvertisedRoutes(nodeHostname string, routes []string, accep
 		// every action took this "successful" path. The same transport now reads the node's own
 		// preferences and compares them with what was requested; a mismatch fails the apply with
 		// BOTH sides named, which is what turns `ok` into a reason the operator can act on.
-		if verr := verifyRoutesOnNode(keyPath, host, port, jumpTarget, nodeHostname, routes, acceptRoutes); verr != nil {
+		if verr := verifyRoutesOnNode(keyPath, host, port, jumpTarget, nodeHostname, routes, acceptRoutes, hasIPv6); verr != nil {
 			return "", verr
 		}
 		return strings.TrimSpace(string(out)), nil

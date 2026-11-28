@@ -278,6 +278,15 @@ func (s *Service) AdminExitNodes(w http.ResponseWriter, r *http.Request) {
 	// "Нет рабочих exit-узлов!" banner.
 	untaggedCount := 0
 	unapprovedCount := 0
+	// B538: relays whose probe positively answered "no IPv6 uplink". Counted from
+	// the exit_servers rows this page already loaded (IPv6Uplink is written by the
+	// exit-node monitor), so rendering costs no probe.
+	ipv6NoCount := 0
+	for _, r := range dbRows {
+		if r.IPv6Uplink == db.RelayIPv6No {
+			ipv6NoCount++
+		}
+	}
 	// scoredCount is how many rows actually carry a verdict (a
 	// health snapshot, or a live-derived state). The red
 	// zero-healthy banner is gated on it: a row in exit_servers
@@ -381,6 +390,13 @@ func (s *Service) AdminExitNodes(w http.ResponseWriter, r *http.Request) {
 		// "Нет рабочих exit-узлов!" banner.
 		"UntaggedCount":   untaggedCount,
 		"UnapprovedCount": unapprovedCount,
+		// B538 (2026-11-28): relays that positively have NO IPv6 uplink. The
+		// symptom they cause is NOT "the relay is down" — it is "one app on one
+		// device is broken": Meta/Instagram is IPv6-first, so a phone on a 5G
+		// network loses Instagram while every IPv4 app keeps working through the
+		// same relay. The banner names the count so the operator can stop looking
+		// for a client-side cause.
+		"IPv6NoCount":     ipv6NoCount,
 		"ScoredCount":     scoredCount,
 		// B515.1: how many relays REPORT accepting routes (an active loop) and how
 		// many nobody has measured yet. The first is a page-level alarm; the second

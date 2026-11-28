@@ -41,8 +41,12 @@ const TailscaleReadPrefsCommand = "tailscale debug prefs"
 // ExpectedAdvertisedRoutes is the set a successful apply must leave on the node: exactly what
 // BuildTailscaleSetRoutes puts on the command line (base exit-node routes first, deduplicated),
 // normalised for comparison.
-func ExpectedAdvertisedRoutes(routes []string) []string {
-	out := append([]string{}, ExitNodeBaseRoutes...)
+//
+// B538: `hasIPv6` must be the SAME verdict the apply used, otherwise this comparison reports a
+// v4-only relay as "not advertising what was asked" — a verification failure invented by the
+// verifier (the exact class of self-inflicted red the B451 block exists to prevent).
+func ExpectedAdvertisedRoutes(routes []string, hasIPv6 bool) []string {
+	out := ExitNodeBaseRoutesFor(hasIPv6)
 	seen := map[string]bool{}
 	for _, r := range out {
 		seen[r] = true
@@ -50,6 +54,9 @@ func ExpectedAdvertisedRoutes(routes []string) []string {
 	for _, r := range routes {
 		r = strings.TrimSpace(r)
 		if r == "" || seen[r] {
+			continue
+		}
+		if !hasIPv6 && r == ExitV6BaseRoute {
 			continue
 		}
 		seen[r] = true
@@ -61,7 +68,7 @@ func ExpectedAdvertisedRoutes(routes []string) []string {
 // verifyRoutesOnNode reads the relay's own preferences over the SAME transport the apply used and
 // fails when the node does not advertise the requested set. `exec` lives here so the pure helpers
 // above stay unit-testable without ssh.
-func verifyRoutesOnNode(keyPath, host, port, jumpTarget, node string, routes []string, acceptRoutes int) error {
+func verifyRoutesOnNode(keyPath, host, port, jumpTarget, node string, routes []string, acceptRoutes int, hasIPv6 bool) error {
 	argv := buildSetAdvertisedRoutesArgv(keyPath, host, port, TailscaleReadPrefsCommand, jumpTarget)
 	out, err := exec.Command("ssh", argv...).CombinedOutput()
 	if err != nil {
@@ -76,7 +83,7 @@ func verifyRoutesOnNode(keyPath, host, port, jumpTarget, node string, routes []s
 	if perr != "" {
 		return errString("relay " + node + ": " + perr)
 	}
-	return VerifyAdvertised(node, ExpectedAdvertisedRoutes(routes), got)
+	return VerifyAdvertised(node, ExpectedAdvertisedRoutes(routes, hasIPv6), got)
 }
 
 // NormalizeRouteSet trims, de-duplicates and sorts a route list so two lists can be compared
