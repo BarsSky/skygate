@@ -125,7 +125,7 @@ func TestComputeSnapshot_OnlineAllOK(t *testing.T) {
 		// SKYGATE_TEST_PG_DSN.
 		ApprovedRoutes: []string{"0.0.0.0/0", "::/0"},
 	}
-	got, ok := m.computeSnapshot(n, now)
+	got, ok := m.computeSnapshot(n, now, headscale.UplinkUnknown)
 	if !ok {
 		t.Fatal("computeSnapshot: ok = false, want true")
 	}
@@ -154,7 +154,7 @@ func TestComputeSnapshot_DegradedWhenRoutesMissing(t *testing.T) {
 		// …but ApprovedRoutes is empty: headscale hands no client the
 		// 0.0.0.0/0 exit route, so the relay cannot serve.
 	}
-	got, ok := m.computeSnapshot(n, now)
+	got, ok := m.computeSnapshot(n, now, headscale.UplinkUnknown)
 	if !ok {
 		t.Fatal("computeSnapshot: ok = false, want true")
 	}
@@ -187,7 +187,7 @@ func TestComputeSnapshot_UntaggedIsHealthy_B273(t *testing.T) {
 		AvailableRoutes: []string{"0.0.0.0/0", "::/0"},
 		ApprovedRoutes:  []string{"0.0.0.0/0", "::/0"},
 	}
-	got, ok := m.computeSnapshot(n, now)
+	got, ok := m.computeSnapshot(n, now, headscale.UplinkUnknown)
 	if !ok {
 		t.Fatal("computeSnapshot: ok = false, want true (advertises the exit bases)")
 	}
@@ -222,7 +222,7 @@ func TestComputeSnapshot_NotAnExitNode_IsSkipped_B273(t *testing.T) {
 		IsExitNode: false,
 		Tags:       []string{"tag:dev-skyadmin-a71", "tag:private"},
 	}
-	if _, ok := m.computeSnapshot(n, now); ok {
+	if _, ok := m.computeSnapshot(n, now, headscale.UplinkUnknown); ok {
 		t.Error("computeSnapshot: ok = true for a plain device, want false (no snapshot row)")
 	}
 }
@@ -292,7 +292,7 @@ func TestComputeSnapshot_HeadscaleOnlineTrustsLastSeenOld(t *testing.T) {
 		AvailableRoutes: []string{"0.0.0.0/0", "::/0"},
 		ApprovedRoutes:  []string{"0.0.0.0/0", "::/0"},
 	}
-	got, ok := m.computeSnapshot(n, now)
+	got, ok := m.computeSnapshot(n, now, headscale.UplinkUnknown)
 	if !ok {
 		t.Fatal("computeSnapshot: ok = false, want true")
 	}
@@ -326,7 +326,7 @@ func TestComputeSnapshot_ForgivingFallback(t *testing.T) {
 		AvailableRoutes: []string{"0.0.0.0/0", "::/0"},
 		ApprovedRoutes:  []string{"0.0.0.0/0", "::/0"},
 	}
-	got, ok := m.computeSnapshot(n, now)
+	got, ok := m.computeSnapshot(n, now, headscale.UplinkUnknown)
 	if !ok {
 		t.Fatal("computeSnapshot: ok = false, want true")
 	}
@@ -358,7 +358,7 @@ func TestComputeSnapshot_OfflineWhenHeadscaleAndLastSeenBothOld(t *testing.T) {
 		AvailableRoutes: []string{"0.0.0.0/0", "::/0"},
 		ApprovedRoutes:  []string{"0.0.0.0/0", "::/0"},
 	}
-	got, ok := m.computeSnapshot(n, now)
+	got, ok := m.computeSnapshot(n, now, headscale.UplinkUnknown)
 	if !ok {
 		t.Fatal("computeSnapshot: ok = false, want true")
 	}

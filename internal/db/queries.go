@@ -934,7 +934,9 @@ const (
 	// v0.33.1.33 B85: also returns ssh_port (the per-row non-default
 	// SSH port for the B81 auto-fallback) — see the ExitServer.SSHPort
 	// field comment for the contract.
-	qSelectAllExitServers = `SELECT id, node_id, hostname, tailscale_ip, ssh_target, ssh_key_path, COALESCE(ssh_port, ''), enabled, COALESCE(description, ''), accept_routes FROM exit_servers ORDER BY hostname`
+	// B538: ipv6_uplink is the relay's tri-state IPv6 verdict (see ExitServer.IPv6Uplink);
+	// COALESCE keeps a pre-v0.86 row readable as "unknown" instead of failing the scan.
+	qSelectAllExitServers = `SELECT id, node_id, hostname, tailscale_ip, ssh_target, ssh_key_path, COALESCE(ssh_port, ''), enabled, COALESCE(description, ''), accept_routes, COALESCE(ipv6_uplink, -1) FROM exit_servers ORDER BY hostname`
 	// qSelectAcceptRoutesByHost powers db.LookupExitServerAcceptRoutes.
 	qSelectAcceptRoutesByHost = `SELECT accept_routes FROM exit_servers WHERE hostname = $1 LIMIT 1`
 	// qSelectExitServerSSH powers db.LookupExitServerSSH. Returns the

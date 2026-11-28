@@ -5,8 +5,9 @@
 // all be unit-tested without exec'ing ssh.
 //
 // Behaviour:
-//  1. Always prepend 0.0.0.0/0 and ::/0. Both are inserted even if the
-//     caller passed them; dedupe is based on a shared `seen` map.
+//  1. Always prepend 0.0.0.0/0. Prepend ::/0 ONLY when the relay has a working
+//     IPv6 uplink (B538 — see the long note below); dedupe is based on a shared
+//     `seen` map.
 //  2. Routes keep their order after the base pair, but the same string
 //     may not appear twice.
 //  3. AcceptRoutes is interpreted as the per-node preference stored in
@@ -15,26 +16,80 @@
 //     0 → ""    (do not pass --accept-routes; legacy behaviour)
 //     1 → " --accept-routes=true"
 //     Anything outside that range is treated as 0.
+//
+// B538 (2026-11-28) — THE BASE PAIR IS NOT ALWAYS A PAIR.
+//
+// Measured live on the operator's installation. A phone (`s24-fe--ned`) on 5G —
+// so with a global IPv6 address and a v6 default route — used the relay `aisha`
+// as its exit node. `aisha` has NO global IPv6 and no `ip -6 route show default`
+// at all (`curl -6` there answers 000), yet this file prepended `::/0`
+// unconditionally and headscale approves it (`policy.auto_approve.routes`
+// carries ::/0), so the client dutifully sent its whole IPv6 into the tunnel and
+// the relay dropped it: `Ip6OutNoRoutes` was 36 627 and climbing.
+//
+// The symptom was maddening precisely because it is app-specific: Instagram/Meta
+// is IPv6-first (`i.instagram.com` has an AAAA record), and its client stack
+// hangs on a black-holed v6 connection instead of falling back, so the operator
+// saw «YouTube и Telegram работают, Instagram — нет» through the SAME relay that
+// carried the working traffic. The second phone (`skybars-1`) was fine only
+// because it was not on a v6-enabled network at the time.
+//
+// A relay that cannot route IPv6 must therefore not advertise `::/0`. The
+// capability is probed over the SAME transport the apply uses
+// (UplinkProbeCommand in ipv6_uplink.go) and its verdict is threaded through
+// every builder here, so the advertised list, the expected list used by the B451
+// read-back verification and the ACL/data-plane view cannot disagree.
 package headscale
 
 import "strings"
 
-// ExitNodeBaseRoutes are the routes every exit node must advertise for
-// the node to remain a useful exit-node. tailscale set --advertise-routes=
-// replaces the node's route list atomically; missing these two means the
-// node is a regular node, not an exit.
-var ExitNodeBaseRoutes = []string{"0.0.0.0/0", "::/0"}
+// ExitV4BaseRoute / ExitV6BaseRoute are the two routes that make a node an exit
+// node. tailscale set --advertise-routes= replaces the node's route list
+// atomically, so a call missing the v4 one turns the relay back into a regular
+// node.
+const (
+	ExitV4BaseRoute = "0.0.0.0/0"
+	ExitV6BaseRoute = "::/0"
+)
+
+// ExitNodeBaseRoutes is the FULL base pair — the normal case, a relay that can
+// route both families. Kept exported because B451's read-back contract greps for
+// it; every builder below goes through the capability-aware
+// ExitNodeBaseRoutesFor instead of reading this directly.
+var ExitNodeBaseRoutes = []string{ExitV4BaseRoute, ExitV6BaseRoute}
+
+// ExitNodeBaseRoutesFor returns the base routes for a relay whose IPv6 capability
+// is known: the v4 default always, `::/0` only when the relay can actually route
+// IPv6 (B538).
+func ExitNodeBaseRoutesFor(hasIPv6 bool) []string {
+	if hasIPv6 {
+		return append([]string{}, ExitNodeBaseRoutes...)
+	}
+	return []string{ExitV4BaseRoute}
+}
 
 // BuildTailscaleSetRoutes returns the comma-joined route list that
-// should go into --advertise-routes=. Always leads with 0.0.0.0/0 and
-// ::/0; subsequent routes are deduped against both the base pair and
-// any earlier caller-supplied route. Order of the caller-supplied
-// routes is preserved.
-func BuildTailscaleSetRoutes(routes []string) string {
-	base := append([]string{}, ExitNodeBaseRoutes...)
-	seen := map[string]bool{base[0]: true, base[1]: true}
+// should go into --advertise-routes=. It always leads with 0.0.0.0/0 and, when
+// the relay has an IPv6 uplink, with ::/0 as well; subsequent routes are deduped
+// against the base pair and against any earlier caller-supplied route. Order of
+// the caller-supplied routes is preserved.
+//
+// hasIPv6 == false ALSO drops a caller-supplied `::/0`: the caller's list says
+// which prefixes this relay owns, while the base pair is this function's
+// decision, and resurrecting the v6 default would re-open the black hole B538
+// closed.
+func BuildTailscaleSetRoutes(routes []string, hasIPv6 bool) string {
+	base := ExitNodeBaseRoutesFor(hasIPv6)
+	seen := make(map[string]bool, len(base)+len(routes))
+	for _, r := range base {
+		seen[r] = true
+	}
 	for _, r := range routes {
+		r = strings.TrimSpace(r)
 		if r == "" || seen[r] {
+			continue
+		}
+		if !hasIPv6 && r == ExitV6BaseRoute {
 			continue
 		}
 		seen[r] = true
@@ -72,11 +127,11 @@ func AcceptRoutesFlag(acceptRoutes int) string {
 // transport (B293): when the exit node IS this host, skygate runs `tailscale
 // set …` directly instead of over SSH, so it needs arguments rather than a
 // shell string. Single source of truth — BuildTailscaleSetCommand joins this.
-func BuildTailscaleSetArgs(routes []string, acceptRoutes int) []string {
+func BuildTailscaleSetArgs(routes []string, acceptRoutes int, hasIPv6 bool) []string {
 	args := []string{
 		"set",
 		"--advertise-exit-node",
-		"--advertise-routes=" + BuildTailscaleSetRoutes(routes),
+		"--advertise-routes=" + BuildTailscaleSetRoutes(routes, hasIPv6),
 	}
 	switch acceptRoutes {
 	case -1:
@@ -88,10 +143,6 @@ func BuildTailscaleSetArgs(routes []string, acceptRoutes int) []string {
 }
 
 // BuildTailscaleSetCommand is the full command string passed to ssh.
-// It is provided for callers that want to log or audit the exact command
-// without invoking SetAdvertisedRoutes. Args are not shell-quoted; the
-// caller is responsible for not supplying user input that contains
-// shell metacharacters.
-func BuildTailscaleSetCommand(routes []string, acceptRoutes int) string {
-	return "tailscale " + strings.Join(BuildTailscaleSetArgs(routes, acceptRoutes), " ")
+func BuildTailscaleSetCommand(routes []string, acceptRoutes int, hasIPv6 bool) string {
+	return "tailscale " + strings.Join(BuildTailscaleSetArgs(routes, acceptRoutes, hasIPv6), " ")
 }

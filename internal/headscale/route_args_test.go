@@ -10,7 +10,7 @@ import (
 // headscale.go as it was.
 
 func TestBuildTailscaleSetRoutes_PrependsBaseExitNodeRoutes(t *testing.T) {
-	got := BuildTailscaleSetRoutes([]string{"10.0.0.0/8", "10.1.0.0/16"})
+	got := BuildTailscaleSetRoutes([]string{"10.0.0.0/8", "10.1.0.0/16"}, true)
 	parts := strings.Split(got, ",")
 	if len(parts) != 4 {
 		t.Fatalf("want 4 routes (base 2 + caller 2), got %d: %q", len(parts), got)
@@ -25,7 +25,7 @@ func TestBuildTailscaleSetRoutes_PrependsBaseExitNodeRoutes(t *testing.T) {
 
 func TestBuildTailscaleSetRoutes_DedupesAgainstBase(t *testing.T) {
 	// Caller tried to inject base routes — they must not appear twice.
-	got := BuildTailscaleSetRoutes([]string{"0.0.0.0/0", "::/0", "10.0.0.0/8"})
+	got := BuildTailscaleSetRoutes([]string{"0.0.0.0/0", "::/0", "10.0.0.0/8"}, true)
 	parts := strings.Split(got, ",")
 	if len(parts) != 3 {
 		t.Fatalf("want 3 routes after dedupe, got %d: %q", len(parts), got)
@@ -38,7 +38,7 @@ func TestBuildTailscaleSetRoutes_DedupesAgainstBase(t *testing.T) {
 }
 
 func TestBuildTailscaleSetRoutes_DedupesWithinCaller(t *testing.T) {
-	got := BuildTailscaleSetRoutes([]string{"10.0.0.0/8", "10.0.0.0/8", "10.1.0.0/16", "10.1.0.0/16"})
+	got := BuildTailscaleSetRoutes([]string{"10.0.0.0/8", "10.0.0.0/8", "10.1.0.0/16", "10.1.0.0/16"}, true)
 	parts := strings.Split(got, ",")
 	if len(parts) != 4 {
 		t.Fatalf("dedup failed: %q", got)
@@ -53,7 +53,7 @@ func TestBuildTailscaleSetRoutes_DedupesWithinCaller(t *testing.T) {
 }
 
 func TestBuildTailscaleSetRoutes_SkipsEmpty(t *testing.T) {
-	got := BuildTailscaleSetRoutes([]string{"", "10.0.0.0/8", ""})
+	got := BuildTailscaleSetRoutes([]string{"", "10.0.0.0/8", ""}, true)
 	parts := strings.Split(got, ",")
 	if len(parts) != 3 {
 		t.Fatalf("want 3 routes, got %d: %q", len(parts), got)
@@ -66,7 +66,7 @@ func TestBuildTailscaleSetRoutes_SkipsEmpty(t *testing.T) {
 }
 
 func TestBuildTailscaleSetRoutes_EmptyInputYieldsBase(t *testing.T) {
-	got := BuildTailscaleSetRoutes(nil)
+	got := BuildTailscaleSetRoutes(nil, true)
 	if got != "0.0.0.0/0,::/0" {
 		t.Errorf("empty input should yield base routes only, got %q", got)
 	}
@@ -105,7 +105,7 @@ func TestBuildTailscaleSetRoutes_OneCallSendsAllRoutes(t *testing.T) {
 	for i := 0; i < 145; i++ {
 		routes = append(routes, "10.1."+itoa(i/256)+"."+itoa(i%256)+"/32")
 	}
-	got := BuildTailscaleSetRoutes(routes)
+	got := BuildTailscaleSetRoutes(routes, true)
 	parts := strings.Split(got, ",")
 	if len(parts) != 147 { // 145 caller + 2 base
 		t.Fatalf("aggregation broke: expected 147 routes in one command, got %d", len(parts))
@@ -119,7 +119,7 @@ func TestBuildTailscaleSetRoutes_OneCallSendsAllRoutes(t *testing.T) {
 // must never appear twice in the final command, because tailscale rejects
 // duplicate --advertise-routes values.
 func TestBuildTailscaleSetRoutes_NoDuplicatesEvenAtBaseBoundary(t *testing.T) {
-	got := BuildTailscaleSetRoutes([]string{"0.0.0.0/0", "10.0.0.0/8"})
+	got := BuildTailscaleSetRoutes([]string{"0.0.0.0/0", "10.0.0.0/8"}, true)
 	parts := strings.Split(got, ",")
 	if len(parts) != 3 {
 		t.Fatalf("dup at base boundary: %q", got)
@@ -166,7 +166,7 @@ func TestBuildTailscaleSetCommand_FullFlag(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := BuildTailscaleSetCommand(c.in, c.flag); got != c.want {
+			if got := BuildTailscaleSetCommand(c.in, c.flag, true); got != c.want {
 				t.Errorf("\ngot:  %q\nwant: %q", got, c.want)
 			}
 		})

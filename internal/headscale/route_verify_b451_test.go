@@ -76,7 +76,7 @@ func TestVerifyAdvertised_B451(t *testing.T) {
 	live := []string{"10.49.148.156/32", "10.51.177.107/32"}
 
 	// The live shape: the node advertises the base routes only, the apply asked for 137.
-	err := VerifyAdvertised("emilia", ExpectedAdvertisedRoutes(live), base)
+	err := VerifyAdvertised("emilia", ExpectedAdvertisedRoutes(live, true), base)
 	if err == nil {
 		t.Fatal("a node advertising 2 routes instead of the requested set was accepted as a success — this IS the reported bug")
 	}
@@ -98,11 +98,11 @@ func TestVerifyAdvertised_B451(t *testing.T) {
 	// Extra routes are named too: `tailscale set` REPLACES the set, so leftovers are the
 	// B352/B374 shape (a relay still advertising prefixes the table moved away).
 	withLive := append(append([]string{}, base...), live...)
-	got, _ := RouteDiff(ExpectedAdvertisedRoutes(live), withLive)
+	got, _ := RouteDiff(ExpectedAdvertisedRoutes(live, true), withLive)
 	if len(got) != 0 {
 		t.Fatalf("RouteDiff missing = %v, want none", got)
 	}
-	_, extra := RouteDiff(ExpectedAdvertisedRoutes(live), append(append([]string{}, withLive...), "203.0.113.0/24"))
+	_, extra := RouteDiff(ExpectedAdvertisedRoutes(live, true), append(append([]string{}, withLive...), "203.0.113.0/24"))
 	if len(extra) != 1 || extra[0] != "203.0.113.0/24" {
 		t.Fatalf("extra = %v, want the leftover prefix", extra)
 	}
@@ -111,7 +111,7 @@ func TestVerifyAdvertised_B451(t *testing.T) {
 // TestExpectedAdvertisedRoutesKeepsTheBasePrefixes_B451 guards the property the whole file rests
 // on: the expected set is EXACTLY what BuildTailscaleSetRoutes sends, base routes included.
 func TestExpectedAdvertisedRoutesKeepsTheBasePrefixes_B451(t *testing.T) {
-	want := ExpectedAdvertisedRoutes([]string{"10.0.0.0/8"})
+	want := ExpectedAdvertisedRoutes([]string{"10.0.0.0/8"}, true)
 	joined := strings.Join(want, ",")
 	for _, base := range ExitNodeBaseRoutes {
 		if !strings.Contains(joined, base) {
@@ -119,7 +119,7 @@ func TestExpectedAdvertisedRoutesKeepsTheBasePrefixes_B451(t *testing.T) {
 		}
 	}
 	// And it agrees with the command that is actually sent.
-	cmd := BuildTailscaleSetRoutes([]string{"10.0.0.0/8"})
+	cmd := BuildTailscaleSetRoutes([]string{"10.0.0.0/8"}, true)
 	for _, r := range want {
 		if !strings.Contains(cmd, r) {
 			t.Errorf("expected set contains %s, but the applied command does not: %s", r, cmd)

@@ -28,6 +28,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -234,14 +235,28 @@ func (c *Client) ApplyRoutesLocally(routes []string, acceptRoutes int) (LocalTra
 	if len(routes) == 0 {
 		return LocalTransport{}, "", errors.New("refusing an empty route list (it would strip the exit-node base routes)")
 	}
-	args := BuildTailscaleSetArgs(routes, acceptRoutes)
+	// B538: this host IS the relay in this path, so the IPv6 question is answered
+	// locally. An unreadable answer keeps the pre-B538 behaviour (advertise ::/0).
+	uplink, uplinkProblem := probeLocalUplink()
+	if uplinkProblem != "" {
+		log.Printf("ApplyRoutesLocally: IPv6-uplink probe failed (%s) — assuming this host HAS IPv6 and advertising ::/0 as before (B538)", uplinkProblem)
+	} else if uplink == UplinkNo {
+		log.Printf("ApplyRoutesLocally: this host reports NO IPv6 uplink — advertising 0.0.0.0/0 only, ::/0 withheld (B538)")
+	}
+	hasIPv6 := uplink.HasIPv6()
+	args := BuildTailscaleSetArgs(routes, acceptRoutes, hasIPv6)
+	// The privileged applier consumes the FINAL route list (its own documented
+	// request example carries the base pair), so it gets the same capability-aware
+	// expansion the direct rungs use — otherwise the helper rung would re-introduce
+	// ::/0 on a v4-only relay.
+	helperRoutes := strings.Split(BuildTailscaleSetRoutes(routes, hasIPv6), ",")
 	bin := TailscaleCLI()
 
 	// Rung 1 — direct.
 	if _, err := localLookPath(bin); err != nil {
 		// No CLI at all: skip straight to the helper (it may have a different
 		// path) but keep the reason for the final error.
-		out, herr := applyViaHelper(routes, acceptRoutes)
+		out, herr := applyViaHelper(helperRoutes, acceptRoutes)
 		if herr == nil {
 			return LocalTransport{Name: "helper"}, out, nil
 		}
@@ -270,7 +285,7 @@ func (c *Client) ApplyRoutesLocally(routes []string, acceptRoutes int) (LocalTra
 	}
 
 	// Rung 3 — the privileged applier.
-	if out, herr := applyViaHelper(routes, acceptRoutes); herr == nil {
+	if out, herr := applyViaHelper(helperRoutes, acceptRoutes); herr == nil {
 		return LocalTransport{Name: "helper"}, out, nil
 	} else {
 		return LocalTransport{}, out, fmt.Errorf("local route apply refused: %s; sudo route unavailable; privileged helper: %v — %s",

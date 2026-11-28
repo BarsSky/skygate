@@ -82,6 +82,15 @@ type ExitServer struct {
 	Description  string
 	Enabled      bool
 	AcceptRoutes int
+	// IPv6Uplink is the B538 tri-state verdict about this relay's IPv6 uplink
+	// (RelayIPv6Unknown = -1, RelayIPv6No = 0, RelayIPv6Yes = 1). It is written by
+	// the exit-node monitor, which probes the host over the same transport the route
+	// sync uses; /admin/exit-nodes reads it so the page never ssh-es on render.
+	//
+	// A relay with RelayIPv6No must not advertise `::/0`: it has no v6 default route
+	// to forward into, so every client's IPv6 would enter the tunnel and die there
+	// (live: the 5G phone that «работает всё, кроме Instagram»).
+	IPv6Uplink int
 }
 
 // ListExitServers returns every row in exit_servers, ordered by
@@ -103,6 +112,7 @@ func ListExitServers(d *sql.DB) ([]ExitServer, error) {
 			&e.ID, &e.NodeID, &e.Hostname, &e.TailscaleIP,
 			&e.SSHTarget, &e.SSHKeyPath, &e.SSHPort,
 			&enabled, &e.Description, &e.AcceptRoutes,
+			&e.IPv6Uplink,
 		); err != nil {
 			return nil, err
 		}
@@ -493,6 +503,33 @@ func SetExitServerAcceptRoutes(d dbExec, nodeID string, state int) error {
 		return fmt.Errorf("SetExitServerAcceptRoutes: state must be -1, 0, or 1 (got %d)", state)
 	}
 	res, err := d.Exec(qUpdateExitServerAcceptRoutes, state, nodeID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrExitServerNotFound
+	}
+	return nil
+}
+
+// SetExitServerIPv6Uplink stores the B538 IPv6 verdict for a relay (hostname-keyed
+// because that is how the monitor and the page meet: the monitor walks
+// ListExitServers and the page renders the same rows).
+//
+// The value is written UNCONDITIONALLY (unlike SetExitServerTailscaleIPIfEmpty): a
+// relay that gains or loses an IPv6 uplink must flip the verdict in both directions,
+// and the row is the only place that remembers it between ticks. Unknown (-1) is a
+// legitimate write: a probe that could not be read must be able to say so instead of
+// leaving a stale "yes" that keeps `::/0` advertised.
+func SetExitServerIPv6Uplink(d dbExec, hostname string, verdict int) error {
+	if verdict < RelayIPv6Unknown || verdict > RelayIPv6Yes {
+		return fmt.Errorf("SetExitServerIPv6Uplink: verdict must be -1, 0 or 1 (got %d)", verdict)
+	}
+	res, err := d.Exec(`UPDATE exit_servers SET ipv6_uplink = $1 WHERE hostname = $2`, verdict, hostname)
 	if err != nil {
 		return err
 	}
