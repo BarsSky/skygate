@@ -117,7 +117,8 @@ fi
 hdr "C. non-blocking (nothing that works today may change)"
 
 # Scoped to the reconciler SURFACE on purpose (reconciler_plan/liveness/run/apply.go —
-# reconciler.go before B532 step 2 split it): reconciler_rename.go (B231) DOES rewrite
+# reconciler.go before B532 step 2 split it — plus the store files that carry its SQL):
+# reconciler_rename.go (B231) DOES rewrite
 # device_rules, and that is its documented job — it migrates the operator's rules
 # when a device is renamed in headscale. What must never happen is the B341 path
 # (the preference derivation) touching the rule list, because the operator's rules

@@ -56,35 +56,18 @@ func (s *Service) ReconcileDeviceExitNodePrefs(ctx context.Context, n Reconciler
 	// `device_rules` rows. We need the (user_id,
 	// device_hostname) tuple to look up both the
 	// existing pref AND the dominant exit_node.
-	type userDevice struct {
-		userID   int64
-		hostname string
-	}
-	rows, err := s.dbc().QueryContext(ctx, `
-		SELECT DISTINCT user_id, device_hostname
-		  FROM device_rules
-		 WHERE enabled = 1
-		   AND device_hostname <> ''
-		   AND user_id IS NOT NULL
-	`)
+	// B530.1: the subject-set query lives behind the store; the UNION with the
+	// preference rows below is a decision and stays here.
+	listed, err := s.prefStore().ListRulePairs(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("reconciler: list rule pairs: %w", err)
 	}
-	var pairs []userDevice
+	var pairs []rulePair
 	seenPair := make(map[string]bool)
-	for rows.Next() {
-		var p userDevice
-		if err := rows.Scan(&p.userID, &p.hostname); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if p.userID == 0 || p.hostname == "" {
-			continue
-		}
+	for _, p := range listed {
 		pairs = append(pairs, p)
 		seenPair[pairKey(p.userID, p.hostname)] = true
 	}
-	rows.Close()
 
 	// Step 1b (B356): and every device that already HAS a preference, whether or
 	// not a rule still names it. This is the population the live incident lived in.
@@ -100,7 +83,7 @@ func (s *Service) ReconcileDeviceExitNodePrefs(ctx context.Context, n Reconciler
 				continue
 			}
 			seenPair[key] = true
-			pairs = append(pairs, userDevice{userID: p.UserID, hostname: p.DeviceHostname})
+			pairs = append(pairs, rulePair{userID: p.UserID, hostname: p.DeviceHostname})
 		}
 	}
 
@@ -111,10 +94,7 @@ func (s *Service) ReconcileDeviceExitNodePrefs(ctx context.Context, n Reconciler
 		// Resolve username once per user.
 		username := usernameCache[p.userID]
 		if username == "" {
-			_ = s.dbc().QueryRowContext(ctx,
-				`SELECT username FROM portal_users WHERE id = $1`,
-				p.userID,
-			).Scan(&username)
+			username, _ = s.prefStore().Username(ctx, p.userID)
 			usernameCache[p.userID] = username
 		}
 
@@ -137,17 +117,13 @@ func (s *Service) ReconcileDeviceExitNodePrefs(ctx context.Context, n Reconciler
 	// Per-user prefs (device_hostname='') are not in
 	// scope — they're managed by /my/exit-nodes, not
 	// B229. Log a one-line count for visibility.
-	perUserRows, err := s.dbc().QueryContext(ctx, `
-		SELECT COUNT(*) FROM device_exit_node_prefs
-		 WHERE device_hostname = '' OR device_hostname IS NULL
-	`)
-	if err == nil {
-		var n_skipped int
-		_ = perUserRows.Scan(&n_skipped)
-		perUserRows.Close()
-		if n_skipped > 0 {
-			log.Printf("preferred-reconciler: %d per-user prefs (device_hostname='') skipped — managed by /my/exit-nodes, not B229", n_skipped)
-		}
+	// B530.1: the count moved behind the store — and it now actually counts. The
+	// old code called Scan without Next, so sql.Rows answered "Scan called without
+	// calling Next", the ignored error left n_skipped at 0, and this line could not
+	// fire on any database. The diagnostic exists because those rows are owned by
+	// /my/exit-nodes; a silent split of ownership is what a log line is for.
+	if n_skipped, cerr := s.prefStore().CountPerUserPrefs(ctx); cerr == nil && n_skipped > 0 {
+		log.Printf("preferred-reconciler: %d per-user prefs (device_hostname='') skipped — managed by /my/exit-nodes, not B229", n_skipped)
 	}
 
 	return changes, nil
@@ -261,32 +237,16 @@ func (s *Service) collectDevicePrefState(ctx context.Context, userID int64, user
 	//
 	// `CAST(device_id AS TEXT)` is valid on both backends and was verified against the
 	// live PostgreSQL database (the same 45 rules are returned).
-	ruleRows, err := s.dbc().QueryContext(ctx, `
-		SELECT exit_node_id, COUNT(*)
-		  FROM device_rules
-		 WHERE user_id = $1
-		   AND enabled = 1
-		   AND (
-		     device_hostname = $2
-		     OR CAST(device_id AS TEXT) IN (
-		       SELECT node_id FROM node_owner_map WHERE hostname = $2
-		     )
-		   )
-		 GROUP BY exit_node_id
-		 ORDER BY COUNT(*) DESC, exit_node_id ASC
-	`, userID, hostname)
+	// B530.1: the aggregation (and its B319 CAST) lives behind the store; the
+	// decision about what an EMPTY group means stays here, next to its reason.
+	groups, err := s.prefStore().RuleGroups(ctx, userID, hostname)
 	if err != nil {
 		return state, fmt.Errorf("rules for %s/%s: %w", username, hostname, err)
 	}
-	defer ruleRows.Close()
 	var totalRules int
 	var dominant string
-	for ruleRows.Next() {
-		var h string
-		var c int
-		if err := ruleRows.Scan(&h, &c); err != nil {
-			continue
-		}
+	for _, g := range groups {
+		h, c := g.exitNodeID, g.count
 		totalRules += c
 		if h == "" {
 			// B341.1 (2026-10-02, live) — AN EMPTY exit_node_id IS NOT A RELAY.

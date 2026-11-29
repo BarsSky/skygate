@@ -30,6 +30,17 @@ type fakePrefStore struct {
 	owners   map[string]int
 	prefixes map[string]string
 	prefixOK bool
+
+	// B530.1 additions: the subject set, the aggregation and the rename pass.
+	rulePairs   []rulePair
+	ruleGroups  []ruleGroup
+	usernames   map[int64]string
+	perUser     int
+	renamePrefs []prefRow
+	hasOwnerRow bool
+	candidates  []string
+	migrated    []string
+	migrateErr  error
 }
 
 func (f *fakePrefStore) ListAllPrefs() ([]db.DeviceExitNodePref, error) { return f.prefs, nil }
@@ -65,6 +76,42 @@ func (f *fakePrefStore) OwnerTagsByPrefix() (map[string]string, bool) {
 func (f *fakePrefStore) Audit(action, detail, targetType, targetID string) error {
 	f.audits = append(f.audits, action+" "+targetType+" "+targetID)
 	return nil
+}
+
+func (f *fakePrefStore) ListRulePairs(ctx context.Context) ([]rulePair, error) {
+	return f.rulePairs, nil
+}
+
+func (f *fakePrefStore) Username(ctx context.Context, userID int64) (string, error) {
+	return f.usernames[userID], nil
+}
+
+func (f *fakePrefStore) CountPerUserPrefs(ctx context.Context) (int, error) {
+	return f.perUser, nil
+}
+
+func (f *fakePrefStore) RuleGroups(ctx context.Context, userID int64, hostname string) ([]ruleGroup, error) {
+	return f.ruleGroups, nil
+}
+
+func (f *fakePrefStore) PrefsForRename(ctx context.Context) ([]prefRow, error) {
+	return f.renamePrefs, nil
+}
+
+func (f *fakePrefStore) HasNodeOwnerRow(ctx context.Context, userID int64, hostname string) (bool, error) {
+	return f.hasOwnerRow, nil
+}
+
+func (f *fakePrefStore) RenameCandidates(ctx context.Context, userID int64, tag, hostname string) ([]string, error) {
+	return f.candidates, nil
+}
+
+func (f *fakePrefStore) MigratePrefRows(ctx context.Context, userID int64, oldHost, newHost, canonicalTag string) (int64, error) {
+	if f.migrateErr != nil {
+		return 0, f.migrateErr
+	}
+	f.migrated = append(f.migrated, fmt.Sprintf("%d:%s->%s=%s", userID, oldHost, newHost, canonicalTag))
+	return int64(len(f.migrated)), nil
 }
 
 // change builds the minimal ReconcilerChange the apply tail reads.
@@ -163,5 +210,61 @@ func TestB530_ReadsGoThroughTheStore(t *testing.T) {
 	}
 	if !rv.Known || !rv.Usable || !rv.Fresh {
 		t.Fatalf("an untagged-but-working relay must read as usable and fresh, got %+v", rv)
+	}
+}
+
+// TestB530_1_SubjectSetAndAggregationGoThroughTheStore: the pass's two AGGREGATE reads — the
+// subject set (enabled rule pairs) and the dominant-relay grouping — are store methods now, so
+// the state the planner sees can be scripted without a database. This is the half B530 step 1
+// left frozen at 9 raw call sites.
+func TestB530_1_SubjectSetAndAggregationGoThroughTheStore(t *testing.T) {
+	store := &fakePrefStore{
+		ruleGroups: []ruleGroup{
+			{exitNodeID: "", count: 3},       // the B341.1 empty group: not a relay
+			{exitNodeID: "emilia", count: 5}, // the dominant relay
+			{exitNodeID: "karolina", count: 2},
+		},
+		existing: db.DeviceExitNodePref{ExitNodeTag: "tag:dev-infra-karolina", ViaEnabled: true},
+	}
+	svc := &Service{prefs: store}
+
+	state, err := svc.collectDevicePrefState(context.Background(), 7, "skyadmin", "skyworker", nil, nil, false)
+	if err != nil {
+		t.Fatalf("collectDevicePrefState: %v", err)
+	}
+	if state.TotalRules != 10 {
+		t.Fatalf("TotalRules = %d, want 10 (3+5+2 from the store's groups)", state.TotalRules)
+	}
+	if state.DominantExitHostname != "emilia" {
+		t.Fatalf("DominantExitHostname = %q, want emilia — the empty group must not shadow the first real relay", state.DominantExitHostname)
+	}
+	if state.DistinctExitNodes != 2 {
+		t.Fatalf("DistinctExitNodes = %d, want 2 (the empty exit_node_id is NOT a relay)", state.DistinctExitNodes)
+	}
+	if state.ExistingPrefTag != "tag:dev-infra-karolina" || !state.ExistingPrefVia {
+		t.Fatalf("the existing preference did not come from the store: %+v", state.ExistingPrefTag)
+	}
+}
+
+// TestB530_1_RenameMigrationGoesThroughTheStore: the rename WRITE (the pref move plus the
+// device_rules cascade, in one transaction) is a store method now, and the canonical tag is
+// resolved before it — so the migration cannot run with the legacy tag form.
+func TestB530_1_RenameMigrationGoesThroughTheStore(t *testing.T) {
+	store := &fakePrefStore{}
+	svc := &Service{prefs: store}
+
+	affected, err := svc.applyRenameMigration(context.Background(), 7, "old-host", "new-host", "tag:exit-emilia")
+	if err != nil {
+		t.Fatalf("applyRenameMigration: %v", err)
+	}
+	if affected != 1 {
+		t.Fatalf("affected = %d, want the count the store reported", affected)
+	}
+	if len(store.migrated) != 1 {
+		t.Fatalf("the migration did not go through the store: %v", store.migrated)
+	}
+	want := "7:old-host->new-host=tag:dev-infra-new-host"
+	if store.migrated[0] != want {
+		t.Fatalf("migration call = %q, want %q — the CANONICAL tag must be resolved before the write", store.migrated[0], want)
 	}
 }

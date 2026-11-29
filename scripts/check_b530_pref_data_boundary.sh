@@ -18,12 +18,15 @@
 # WHAT DELIBERATELY DID NOT MOVE
 #   * `db.IsClassTag` — a pure predicate over a string (does this tag name a ROLE, not a node).
 #     It touches no database, and putting it behind the boundary would be a boundary over the
-#     `db` PACKAGE rather than over the data layer.
-#   * The pass's own AGGREGATE queries (rule rows for a device, the per-user pair list, the
-#     ownership lookups) — they still run on `s.dbc()` and they are pinned here as a FROZEN
-#     count, not swept under a claim: making them a store method means returning domain structs
-#     instead of rows, which is the next slice (B530.1). A new raw query in these files fails
-#     C2, so the remainder cannot grow silently.
+#     `db` PACKAGE rather than over the data layer. It is the ONLY `db.` reference left in the
+#     five reconciler_*.go files, and row B pins exactly that.
+#   * The pass's own AGGREGATE queries were the REMAINDER of step 1 and moved in B530.1
+#     (v1.5.286): the subject-set query, the dominant-relay grouping, the per-user count, the
+#     rename lookups and the three-statement migration transaction are now store methods that
+#     return DOMAIN values (a rule pair, a (relay, count) group, a preference row) — never a
+#     *sql.Rows, because handing a row iterator across the boundary is a boundary over the SQL
+#     package, not over the data layer. The frozen raw count is therefore ZERO and row C keeps
+#     it there.
 #
 # WHERE IT SKIPS: nowhere — everything here is a source contract.
 set -uo pipefail
@@ -44,8 +47,14 @@ skip() { printf '\033[33mSKIP\033[0m %s\n' "$*"; SKIP=$((SKIP+1)); }
 hdr()  { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
 STORE=internal/feature/exit_rules/pref_store_b530.go
+# The RENAME pass writes device_rules on purpose (B-rename-rules), so its WRITE lives in its
+# own store file — deliberately NOT part of gosurface_reconciler, exactly as
+# reconciler_rename.go is not: B341 asserts that the PREFERENCE derivation never writes
+# device_rules, so that exclusion is a contract, not an accident of layout. B341 C1 caught
+# this file being in the wrong place during B530.1, which is why the split exists.
+STORE_FILES="$STORE internal/feature/exit_rules/pref_store_rename_b530.go"
 RECON_FILES="internal/feature/exit_rules/reconciler_plan.go internal/feature/exit_rules/reconciler_liveness.go internal/feature/exit_rules/reconciler_run.go internal/feature/exit_rules/reconciler_apply.go internal/feature/exit_rules/reconciler_rename.go"
-METHODS="ListAllPrefs GetPref SetPref DeletePref OwnerTagCounts NormalizeTag ListRelayHealth OwnerTagsByPrefix Audit"
+METHODS="ListAllPrefs GetPref SetPref DeletePref OwnerTagCounts NormalizeTag ListRelayHealth OwnerTagsByPrefix Audit ListRulePairs Username CountPerUserPrefs RuleGroups PrefsForRename HasNodeOwnerRow RenameCandidates MigratePrefRows"
 DATA_FNS="SetDeviceExitNodePref|DeleteDeviceExitNodePref|GetDeviceExitNodePref|ListAllDeviceExitNodePrefs|OwnerTagCountsForDeviceRules|NormalizeExitNodeTag|ListExitNodeHealth|AppendAuditLogWithTarget"
 
 hdr "B530 — the reconciler's data layer is one interface, and the remainder is frozen"
@@ -57,7 +66,7 @@ decls=$(grep -cE '^type prefStore interface \{' internal/feature/exit_rules/*.go
 for m in $METHODS; do
   grep -qE "^[[:space:]]+${m}\(" "$STORE" \
     || A_MISS="${A_MISS}the interface lost ${m}"$'\n'
-  grep -qE "^func \(s sqlPrefStore\) ${m}\(" "$STORE" \
+  grep -qE "^func \(s sqlPrefStore\) ${m}\(" $STORE_FILES \
     || A_MISS="${A_MISS}the SQL implementation lost ${m}()"$'\n'
 done
 grep -qE '^func \(s \*Service\) prefStore\(\) prefStore \{' "$STORE" \
@@ -65,7 +74,7 @@ grep -qE '^func \(s \*Service\) prefStore\(\) prefStore \{' "$STORE" \
 grep -q 'if s.prefs != nil {' "$STORE" \
   || A_MISS="${A_MISS}the producer does not honour an injected store (the test seam is gone)"$'\n'
 if [ -z "$A_MISS" ]; then
-  ok "A: prefStore is declared once, implements all nine methods and is produced by (*Service).prefStore()"
+  ok "A: prefStore is declared once, implements all seventeen methods (preferences, subject set, aggregation, rename, audit) and is produced by (*Service).prefStore()"
 else
   while IFS= read -r l; do [ -n "$l" ] && bad "A: $l"; done <<< "$A_MISS"
 fi
@@ -108,7 +117,7 @@ for fn in SetDeviceExitNodePref DeleteDeviceExitNodePref GetDeviceExitNodePref \
   [ "${got:-0}" = "0" ] \
     || C_MISS="${C_MISS}the reconciler still NAMES ${fn} (${got} time(s)) — the boundary is the store file"$'\n'
 done
-RAW_FROZEN=9
+RAW_FROZEN=0
 raw=0
 for f in $RECON_FILES; do
   n=$(grep -cE 's\.dbc\(\)' "$f" 2>/dev/null || true)
@@ -126,17 +135,21 @@ fi
 D_MISS=""
 TEST_FILE=internal/feature/exit_rules/reconciler_b530_test.go
 [ -f "$TEST_FILE" ] || D_MISS="${D_MISS}${TEST_FILE} is missing — the boundary is not driven by a fake"$'\n'
-git ls-files --error-unmatch "$STORE" >/dev/null 2>&1 \
-  || D_MISS="${D_MISS}${STORE} is NOT tracked by git (trap 11)"$'\n'
+for sf in $STORE_FILES; do
+  git ls-files --error-unmatch "$sf" >/dev/null 2>&1 \
+    || D_MISS="${D_MISS}${sf} is NOT tracked by git (trap 11)"$'\n'
+done
 git ls-files --error-unmatch "$TEST_FILE" >/dev/null 2>&1 \
   || D_MISS="${D_MISS}${TEST_FILE} is NOT tracked by git (trap 11)"$'\n'
 for t in TestB530_ApplyTailRunsAgainstAFakeStore TestB530_DryRunWritesNothing \
-         TestB530_StaleSkipAuditsWithoutWriting TestB530_ReadsGoThroughTheStore; do
+         TestB530_StaleSkipAuditsWithoutWriting TestB530_ReadsGoThroughTheStore \
+         TestB530_1_SubjectSetAndAggregationGoThroughTheStore \
+         TestB530_1_RenameMigrationGoesThroughTheStore; do
   grep -q "func ${t}(" "$TEST_FILE" 2>/dev/null \
     || D_MISS="${D_MISS}${TEST_FILE} lost ${t} — the seam is no longer proven"$'\n'
 done
 if [ -z "$D_MISS" ]; then
-  ok "D: the fake-store tests exist, are tracked, and the store is tracked"
+  ok "D: six fake-store tests exist (incl. the two B530.1 ones), are tracked, and both store files are tracked"
 else
   while IFS= read -r l; do [ -n "$l" ] && bad "D: $l"; done <<< "$D_MISS"
 fi
