@@ -76,8 +76,6 @@ import (
 	"log"
 	"strings"
 	"time"
-
-	"skygate/internal/db"
 )
 
 // OrphanClassification — v1.5.2 (B231) — the verdict of
@@ -250,7 +248,7 @@ func (s *Service) MigrateRenamedDevicePrefs(ctx context.Context, n ReconcilerNot
 					continue
 				}
 				m.Applied = true
-				_ = db.AppendAuditLogWithTarget(s.dbc(), 0, "system",
+				_ = s.prefStore().Audit(
 					"preferred_reconcile_migrated",
 					fmt.Sprintf("MIGRATE pref user=%s old_hostname=%s new_hostname=%s tag=%s rules_cascaded=%d reason=hostname-rename",
 						username, p.hostname, newHost, p.exitNodeTag, rulesAffected),
@@ -279,7 +277,7 @@ func (s *Service) MigrateRenamedDevicePrefs(ctx context.Context, n ReconcilerNot
 			// log + alert + audit. The operator
 			// picks the right one manually on
 			// /my/devices (or via SQL).
-			_ = db.AppendAuditLogWithTarget(s.dbc(), 0, "system",
+			_ = s.prefStore().Audit(
 				"preferred_reconcile_ambiguous",
 				fmt.Sprintf("AMBIGUOUS pref user=%s hostname=%s tag=%s candidates=%v (operator has multiple devices with the same tag — needs manual review)",
 					username, p.hostname, p.exitNodeTag, cand.CandidatesForRename),
@@ -305,7 +303,7 @@ func (s *Service) MigrateRenamedDevicePrefs(ctx context.Context, n ReconcilerNot
 			// No auto-DELETE. Just log + alert +
 			// audit. The operator runs the manual
 			// DELETE via SQL.
-			_ = db.AppendAuditLogWithTarget(s.dbc(), 0, "system",
+			_ = s.prefStore().Audit(
 				"preferred_reconcile_orphan_candidate",
 				fmt.Sprintf("ORPHAN pref user=%s hostname=%s tag=%s (no device with this hostname in node_owner_map, no tag match either — likely deleted device)\nManual cleanup: DELETE FROM device_exit_node_prefs WHERE user_id=%d AND device_hostname='%s'",
 					username, p.hostname, p.exitNodeTag, p.userID, p.hostname),
@@ -426,7 +424,7 @@ func (s *Service) applyRenameMigration(ctx context.Context, userID int64, oldHos
 	// correct, the canonical upgrade will happen on
 	// the next main-reconcile tick).
 	canonical := exitNodeTag
-	if tag, err := db.NormalizeExitNodeTag(conn, newHost); err == nil && tag != "" {
+	if tag, err := s.prefStore().NormalizeTag(newHost); err == nil && tag != "" {
 		canonical = tag
 	}
 	tx, err := conn.BeginTx(ctx, &sql.TxOptions{})

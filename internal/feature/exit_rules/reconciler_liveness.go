@@ -1,16 +1,13 @@
 package exit_rules
 
 import (
-	"database/sql"
 	"log"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
-	"skygate/internal/db"
 	"skygate/internal/monitoring"
-	"skygate/internal/prefixowner"
 )
 
 // PreferredExitReconcilerLive reports whether the
@@ -151,8 +148,8 @@ const relayVerdictFreshFor = 30 * time.Minute
 // question here with `state == "online"` would be a second health predicate, which
 // is exactly what B273 exists to prevent (an untagged-but-working relay reads as
 // usable, and would read as broken under a literal comparison).
-func loadRelayHealth(d *sql.DB) map[string]relayHealth {
-	rows, err := db.ListExitNodeHealth(d)
+func loadRelayHealth(st prefStore) map[string]relayHealth {
+	rows, err := st.ListRelayHealth()
 	if err != nil {
 		log.Printf("preferred-reconciler: cannot read exit_node_health (%v) — the stale-preference repair is SKIPPED this pass; the ACL pin fallback still protects the devices", err)
 		return nil
@@ -177,42 +174,4 @@ func loadRelayHealth(d *sql.DB) map[string]relayHealth {
 // pairKey is the (user, device) identity of one subject of the reconciler.
 func pairKey(userID int64, hostname string) string {
 	return itoa(userID) + "\x00" + strings.ToLower(strings.TrimSpace(hostname))
-}
-
-// loadOwnerTagByPrefix reads `prefix_owner` ONCE per reconcile pass, as
-// prefix → owning relay TAG.
-//
-// B361 (2026-10-07). The tag (not the hostname) is the currency the ACL pin is
-// written in, and the shape here is deliberately the same as
-// `prefixowner.TagByPrefix` — the function the generator calls — so the
-// reconciler's verdict and the generated policy cannot name different relays.
-//
-// The boolean is `false` when the table is EMPTY. That is not pedantry: an empty
-// assignment table means "nobody has assigned anything yet", and the planner must
-// treat it exactly as it treats a relay with no health row — as a question it
-// cannot answer — rather than reporting every pinned device as owning nothing.
-func loadOwnerTagByPrefix(d *sql.DB) (map[string]string, bool) {
-	rows, err := d.Query(`SELECT prefix, exit_node_id FROM prefix_owner`)
-	if err != nil {
-		log.Printf("preferred-reconciler: cannot read prefix_owner (%v) — the no-rules ownership check is SKIPPED this pass; the ACL pin fallback still protects the devices", err)
-		return nil, false
-	}
-	defer rows.Close()
-	byHost := prefixowner.TagsByHost(d)
-	out := map[string]string{}
-	n := 0
-	for rows.Next() {
-		var prefix, host string
-		if rows.Scan(&prefix, &host) != nil || prefix == "" || host == "" {
-			continue
-		}
-		n++
-		if tag := byHost[strings.ToLower(strings.TrimSpace(host))]; tag != "" {
-			out[prefix] = tag
-		}
-	}
-	if n == 0 {
-		return nil, false
-	}
-	return out, true
 }

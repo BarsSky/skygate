@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"skygate/internal/db"
 	"skygate/internal/localtime"
 )
 
@@ -65,11 +64,11 @@ func (s *Service) applyReconcilerChange(ctx context.Context, ch *ReconcilerChang
 	case "create":
 		// B399: the flag comes from the plan (true for a derived create), not from a
 		// literal here, so a future decision has one place to change.
-		if err := db.SetDeviceExitNodePref(s.dbc(), ch.UserID, ch.DeviceHostname, ch.NewTag, 0, ch.ViaEnabled); err != nil {
+		if err := s.prefStore().SetPref(ch.UserID, ch.DeviceHostname, ch.NewTag, 0, ch.ViaEnabled); err != nil {
 			log.Printf("preferred-reconciler: CREATE %s/%s → %s FAILED: %v", ch.Username, ch.DeviceHostname, ch.NewTag, err)
 			return
 		}
-		_ = db.AppendAuditLogWithTarget(s.dbc(), 0, "system",
+		_ = s.prefStore().Audit(
 			"preferred_exit_reconciled",
 			fmt.Sprintf("CREATE pref hostname=%s user=%s tag=%s via=%d reason=%s rules=%d",
 				ch.DeviceHostname, ch.Username, ch.NewTag, viaIntOf(ch.ViaEnabled), ch.Reason, ch.RuleCount),
@@ -89,12 +88,12 @@ func (s *Service) applyReconcilerChange(ctx context.Context, ch *ReconcilerChang
 		// used to hardcode `true`, so re-pointing a device silently re-enabled a pin
 		// the operator had switched off — «отключаю strict mode … он ставиться
 		// обратно». Re-pointing a relay is not permission to change that flag.
-		if err := db.SetDeviceExitNodePref(s.dbc(), ch.UserID, ch.DeviceHostname, ch.NewTag, 0, ch.ViaEnabled); err != nil {
+		if err := s.prefStore().SetPref(ch.UserID, ch.DeviceHostname, ch.NewTag, 0, ch.ViaEnabled); err != nil {
 			log.Printf("preferred-reconciler: UPDATE %s/%s: %s → %s FAILED: %v",
 				ch.Username, ch.DeviceHostname, ch.OldTag, ch.NewTag, err)
 			return
 		}
-		_ = db.AppendAuditLogWithTarget(s.dbc(), 0, "system",
+		_ = s.prefStore().Audit(
 			"preferred_exit_reconciled",
 			fmt.Sprintf("UPDATE pref hostname=%s user=%s tag: %s → %s reason=%s",
 				ch.DeviceHostname, ch.Username, ch.OldTag, ch.NewTag, ch.Reason),
@@ -125,12 +124,12 @@ func (s *Service) applyReconcilerChange(ctx context.Context, ch *ReconcilerChang
 		// not a node. Drop the row: "any exit-node" is the state you
 		// get by having no preference, and keeping the value armed the
 		// phantom-hostname bug (TagToHostname → "node").
-		if err := db.DeleteDeviceExitNodePref(s.dbc(), ch.UserID, ch.DeviceHostname); err != nil {
+		if err := s.prefStore().DeletePref(ch.UserID, ch.DeviceHostname); err != nil {
 			log.Printf("preferred-reconciler: CLEAR %s/%s (%s) FAILED: %v",
 				ch.Username, ch.DeviceHostname, ch.OldTag, err)
 			return
 		}
-		_ = db.AppendAuditLogWithTarget(s.dbc(), 0, "system",
+		_ = s.prefStore().Audit(
 			"preferred_exit_reconciled",
 			fmt.Sprintf("CLEAR pref hostname=%s user=%s was=%s reason=%s",
 				ch.DeviceHostname, ch.Username, ch.OldTag, ch.Reason),
@@ -207,7 +206,7 @@ func (s *Service) reportStalePref(ch *ReconcilerChange, live bool, n ReconcilerN
 	detail := fmt.Sprintf("STALE-PREF hostname=%s user=%s stored=%s reason=%s relay_state=%s candidate=%s rules=%d set_by_user_id=%d",
 		ch.DeviceHostname, ch.Username, ch.OldTag, ch.Reason, ch.RelayState, ch.NewTag, ch.RuleCount, ch.SetByUserID)
 	if live {
-		_ = db.AppendAuditLogWithTarget(s.dbc(), 0, "system",
+		_ = s.prefStore().Audit(
 			"preferred_exit_reconciled", detail, "headscale_node", ch.DeviceHostname)
 	}
 	log.Printf("preferred-reconciler: %s (%s) %s", mode, ch.Reason, detail)
