@@ -9,6 +9,15 @@
     <a href="/admin/derp" class="btn btn-secondary"><i class="fa-solid fa-chart-line"></i> {{t "derp.relays_link_status"}}</a>
     <a href="/admin/derp/config" class="btn btn-secondary"><i class="fa-solid fa-sliders"></i> {{t "derp.relays_link_legacy"}}</a>
     <a href="/admin/integrations" class="btn btn-secondary"><i class="fa-solid fa-arrow-left"></i> {{t "common.back"}}</a>
+    {{/* B540: «Проверить все» probes the ROWS. The legacy form's version of this button measured
+         `derp.external_urls` — the pre-1.3.17 seed list — so on any install that manages relays
+         here it answered a question about a list nothing consults. */}}
+    <form method="POST" action="/admin/derp/relays/test-all" style="display:inline">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit" class="btn btn-secondary" title="{{t "derp.relays_test_all_help"}}">
+        <i class="fa-solid fa-stethoscope"></i> {{t "derp.relays_test_all_btn"}}
+      </button>
+    </form>
     {{/* B237: one-click button to push the skygate derpmap URL into headscale's derp.urls config + restart headscale. */}}
     <form method="POST" action="/admin/derp/relays/apply-headscale" style="display:inline" onsubmit="return confirm({{t "derp.relays_apply_headscale_confirm" | safeJSON}});">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -20,7 +29,11 @@
 </div>
 
 {{if .FlashSuccess}}<div class="alert alert-success"><i class="fa-solid fa-circle-check"></i> {{.FlashSuccess}}</div>{{end}}
-{{if .FlashError}}<div class="alert alert-danger"><i class="fa-solid fa-circle-exclamation"></i> {{t (printf "derp.relays_err_%s" .FlashError)}}</div>{{end}}
+{{/* B540: the handler resolves the code for BOTH halves now (relayFlashText / relayErrText).
+     The success half never had keys and printed identifiers such as «test_3=245ms», and the
+     error half was translated in the TEMPLATE — one mechanism per page, and it belongs in the
+     handler where the request's language is already known. */}}
+{{if .FlashError}}<div class="alert alert-danger"><i class="fa-solid fa-circle-exclamation"></i> {{.FlashError}}</div>{{end}}
 
 {{/* B289: what headscale actually receives from
      /admin/derp/relays/derpmap.json. The live host served {"Regions":[]}
@@ -43,6 +56,11 @@
         <th style="padding:6px">{{t "derp.relays_col_endpoint"}}</th>
         <th style="padding:6px">{{t "derp.relays_map_col_state"}}</th>
         <th style="padding:6px">{{t "derp.relays_map_col_detail"}}</th>
+        {{/* B540: the operator used to leave this page and read a FIXED block on /admin/derp
+             (the same command with a hardcoded region) to pin a client — a literal region id, correct on exactly
+             one install and useless when several relays are configured. The command belongs on
+             the ROW, built from THAT row's region, and only for a row the map publishes. */}}
+        <th style="padding:6px" title="{{t "derp.relays_pin_help"}}">{{t "derp.relays_pin_col"}}</th>
       </tr>
     </thead>
     <tbody>
@@ -73,6 +91,15 @@
                and the healthy one said nothing — which is why two identical-looking rows could not
                be told apart. */}}
           {{if .Probe}}{{.Probe}}{{else if .Published}}{{tf "derp.relays_map_via" .Via}}{{else}}{{.Reason}}{{end}}
+        </td>
+        <td style="padding:6px;font-size:12px">
+          {{if .PinCommand}}
+            <code style="font-size:11px;overflow-wrap:break-word">{{.PinCommand}}</code>
+            <div style="color:var(--text-muted);font-size:11px;margin-top:4px">{{t "derp.relays_pin_scope"}}</div>
+            <div style="color:var(--text-muted);font-size:11px">{{tf "derp.relays_pin_mobile" .RegionID}}</div>
+          {{else}}
+            <span style="color:var(--text-muted)">{{t "derp.relays_pin_na"}}</span>
+          {{end}}
         </td>
       </tr>
       {{end}}

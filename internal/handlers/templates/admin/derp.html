@@ -390,15 +390,10 @@
     <strong>{{t "derp.why_title"}}</strong>:
     {{t "derp.why_body"}}
   </p>
-  <div style="background:var(--bg-elev);border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px;font-family:var(--mono);font-size:12px;margin:8px 0;line-height:1.7">
-    <div style="color:var(--text-muted);margin-bottom:4px">{{t "derp.pin_cli_label"}}</div>
-    <code style="color:var(--accent)">sudo tailscale debug force-prefer-derp 900</code>
-    <span style="color:var(--text-muted)">{{t "derp.pin_cli_temporary"}}</span>
-    <div style="color:var(--text-muted);margin:8px 0 4px">{{t "derp.pin_perm_label"}}</div>
-    <code style="color:var(--accent)">sudo tailscale set --netfilter-mode=...</code>
-    <div style="color:var(--text-muted);margin:8px 0 4px">{{t "derp.pin_mobile_label"}}</div>
-    <code style="color:var(--accent)">Settings → Connection → Use DERP → Moscow (mow:900)</code>
-  </div>
+  {{/* B540 — the pin instructions moved into templates/admin/derp_partials.html so a render test
+       can execute them: this block used to carry a LITERAL region id (900) and a placeholder
+       `--netfilter-mode=...` command under a «Постоянно» label. See the partial for the details. */}}
+  {{template "derp-pin-help" .DerpStatus}}
   <p style="color:var(--text-muted);font-size:13px">
     {{th "derp.full_docs"}}
   </p>

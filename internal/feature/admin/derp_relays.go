@@ -40,6 +40,7 @@ import (
 	"skygate/internal/db"
 	"skygate/internal/derpcfg"
 	"skygate/internal/derphealth"
+	"skygate/internal/i18n"
 )
 
 // ---------- GET /admin/derp/relays ----------
@@ -74,11 +75,14 @@ func (s *Service) GetAdminDerpRelays(w http.ResponseWriter, r *http.Request) {
 			http.StatusInternalServerError)
 		return
 	}
+	// B540: the codes are turned into sentences HERE, with the request's language — the page used
+	// to print the raw code ("added", "test_3=245ms") as if it were a message.
+	lang := s.I18n.LangFromRequest(r)
 	s.Backend.RenderWithLayout(w, r, "admin/derp_relays.html", c, map[string]any{
 		"Relays":       DerpRelayRows(relays),
 		"MapStatus":    s.derpRelayMapStatuses(),
-		"FlashSuccess": r.URL.Query().Get("ok"),
-		"FlashError":   r.URL.Query().Get("err"),
+		"FlashSuccess": relayFlashText(lang, r.URL.Query().Get("ok")),
+		"FlashError":   relayErrText(lang, r.URL.Query().Get("err")),
 		// B296 — the probe-host card: current effective value + which layer it
 		// came from (db / env / default), plus the save/refuse flash.
 		"ProbeHost":      derpcfg.Resolve(s.dbc()),
@@ -159,6 +163,15 @@ type RelayMapStatus struct {
 	// Probe is the row's own verdict in one sentence, for BOTH outcomes ("OK (524 ms, …)" and the
 	// failure), so the working row and the broken one read differently on the same line.
 	Probe string
+	// B540 (2026-11-29) — PINNING A CLIENT TO THIS RELAY, ON THIS PAGE.
+	//
+	// Operator: «для закрепления необходимо переходить на другую страницу что не удобно». To pin a
+	// device to a relay you had to open /admin/derp and read a FIXED block that said
+	// `force-prefer-derp 900` — a literal region id, which is wrong on every install whose region
+	// is not 900, and useless when several relays are configured (which one is 900?). The command
+	// belongs on the row, built from THAT row's region, and only for a row the map actually
+	// publishes: pinning a client to a relay headscale does not serve is a dead end.
+	PinCommand string
 }
 
 var (
@@ -247,6 +260,7 @@ func (s *Service) derpRelayMapStatuses() []RelayMapStatus {
 				st.Probe = "not probed"
 			}
 		}
+		st.PinCommand = relayPinCommand(st)
 		out = append(out, st)
 	}
 	// Second pass: the `:8443` shape needs EVERY row to answer "do I duplicate a host?".
@@ -269,6 +283,73 @@ func (s *Service) derpRelayMapStatuses() []RelayMapStatus {
 	mapStatusCached, mapStatusAt = out, time.Now()
 	mapStatusMu.Unlock()
 	return out
+}
+
+// relayPinCommand is the client-side command that makes ONE device prefer THIS relay, or "" when
+// the row cannot be pinned to. Pure, so the rule is testable without a database.
+//
+// B540: three conditions, and each one is a way the old fixed block lied —
+//   - the row must be a RELAY NODE (a derpmap document or an unrelated path has no region a
+//     client could prefer);
+//   - the row must be PUBLISHED, because headscale serves a region no client can fetch from
+//     nowhere — pinning to it would just be a slower path to the next relay;
+//   - the region must be known (> 0), because the command's argument IS the region id.
+//
+// The literal `900` on /admin/derp was the old answer to "which region?": correct on exactly one
+// install and misleading on every other.
+func relayPinCommand(st RelayMapStatus) string {
+	if !st.Published || st.Kind != derphealth.RelayKindNode || st.RegionID <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("sudo tailscale debug force-prefer-derp %d", st.RegionID)
+}
+
+// relayFlashText turns the ?ok= / ?err= CODES into sentences for the page.
+//
+// B540: the page printed the code itself. A Russian panel answered "added", "toggled" and
+// "test_3=245ms" — identifiers, not messages, and the operator who asked for the page could not
+// tell a success from an echo. The error codes were already translated (`derp.relays_err_*`); the
+// success half never got keys. An UNKNOWN code is passed through unchanged on purpose: swallowing
+// it would turn a future message into silence.
+func relayFlashText(lang, raw string) string {
+	if raw == "" {
+		return ""
+	}
+	if rest, ok := strings.CutPrefix(raw, "test_all_"); ok {
+		// test_all_<answered>_<probed>
+		parts := strings.SplitN(rest, "_", 2)
+		if len(parts) == 2 {
+			return i18n.Tf(lang, "derp.relays_ok_test_all", parts[0], parts[1])
+		}
+		return raw
+	}
+	if rest, ok := strings.CutPrefix(raw, "test_"); ok {
+		// test_<row id>=<latency>ms
+		if id, ms, found := strings.Cut(rest, "="); found {
+			return i18n.Tf(lang, "derp.relays_ok_tested", id, strings.TrimSuffix(ms, "ms"))
+		}
+		return raw
+	}
+	switch raw {
+	case "added", "updated", "deleted", "toggled":
+		return i18n.T(lang, "derp.relays_ok_"+raw)
+	}
+	return raw
+}
+
+// relayErrText is the error half of relayFlashText: `derp.relays_err_<code>` when a key exists,
+// the code itself otherwise. The page used to do this lookup in the TEMPLATE (`t (printf
+// "derp.relays_err_%s" …)`), which is why the success half could only ever be raw — one mechanism
+// per page, and the handler now owns both.
+func relayErrText(lang, code string) string {
+	if code == "" {
+		return ""
+	}
+	key := "derp.relays_err_" + code
+	if msg := i18n.T(lang, key); msg != key {
+		return msg
+	}
+	return code
 }
 
 // ---------- POST /admin/derp/relays/add ----------
@@ -501,6 +582,77 @@ func (s *Service) PostAdminDerpRelaysTest(w http.ResponseWriter, r *http.Request
 		fmt.Sprintf("id=%d url=%s ok=true latency_ms=%d",
 			row.ID, row.URL, result.LatencyMS))
 	http.Redirect(w, r, "/admin/derp/relays?ok="+msg,
+		http.StatusFound)
+}
+
+// ---------- POST /admin/derp/relays/test-all (B540) ----------
+
+// PostAdminDerpRelaysTestAll probes EVERY configured relay and reports one verdict.
+//
+// WHY (B540): the per-row Test button arrived with the table, but the LEGACY form
+// (/admin/derp/config) still had «Проверить все» — the only control there that asked a question
+// about all relays at once. So an install with three relays kept a reason to visit the deprecated
+// page, and the answer it gave was about `derp.external_urls` (the pre-1.3.17 seed list), not
+// about the rows headscale is actually told about. This probes the ROWS.
+//
+// Parallel on purpose: probeDerpURL dials with its own timeout, so a sequential run over a list
+// with dead entries would hold the POST for N × timeout — a form submit that looks hung.
+func (s *Service) PostAdminDerpRelaysTestAll(w http.ResponseWriter, r *http.Request) {
+	c := s.Backend.CurrentUser(r)
+	if c == nil || !c.IsAdmin {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if err := r.ParseForm(); err != nil {
+		http.Redirect(w, r, "/admin/derp/relays?err=parse_form", http.StatusFound)
+		return
+	}
+	rows, err := db.ListDerpRelays(s.dbc())
+	if err != nil {
+		http.Redirect(w, r, "/admin/derp/relays?err=internal", http.StatusFound)
+		return
+	}
+
+	type relayProbe struct {
+		url string
+	}
+	var targets []relayProbe
+	for _, row := range rows {
+		if !row.Enabled || row.URL == "" {
+			continue
+		}
+		// A derpmap document or an unrelated path is not a relay: the legacy "Test all" probed
+		// whatever was in the CSV, which is how a 404 path could be reported as a failed relay.
+		if kind, _ := derphealth.ClassifyRelayURL(row.URL); kind != derphealth.RelayKindNode {
+			continue
+		}
+		targets = append(targets, relayProbe{url: row.URL})
+	}
+
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	answered, failed := 0, 0
+	for _, tgt := range targets {
+		wg.Add(1)
+		go func(u string) {
+			defer wg.Done()
+			res := probeDerpURL(u)
+			mu.Lock()
+			if res.OK {
+				answered++
+			} else {
+				failed++
+			}
+			mu.Unlock()
+		}(tgt.url)
+	}
+	wg.Wait()
+
+	s.Backend.Audit(c.UserID, c.Username, "derp_relay.test_all",
+		fmt.Sprintf("probed=%d answered=%d failed=%d", len(targets), answered, failed))
+	// The flash carries COUNTS, not a sentence: the page resolves them in the request's language.
+	http.Redirect(w, r,
+		fmt.Sprintf("/admin/derp/relays?ok=test_all_%d_%d", answered, len(targets)),
 		http.StatusFound)
 }
 

@@ -1,0 +1,29 @@
+{{define "derp-pin-help"}}
+{{/* B540 (2026-11-29) — HOW TO PIN A CLIENT TO THIS RELAY.
+     The block this replaces was a live trap on /admin/derp:
+       * the command with a LITERAL region id (`force-prefer-derp` + 900), right on exactly one
+         install and wrong on every other (it names a region that does not exist, or worse,
+         somebody else's relay);
+       * under «Постоянно (через node-attrs)» it printed `sudo tailscale set --netfilter-mode=...`,
+         a netfilter flag with nothing to do with DERP preference, ending in a `...` placeholder an
+         operator could paste verbatim;
+       * the mobile line named the region by hand.
+     Now the region comes from the measurement this page just made, the permanent story is told
+     honestly, and the per-relay commands live on /admin/derp/relays where each relay's own region
+     is known (see the B540 column there). Extracted into a partial so a render test can execute it
+     (B529's pattern: a template nothing executes is a template nobody checks). */}}
+<div style="background:var(--bg-elev);border:1px solid var(--border);border-radius:var(--radius);padding:10px 12px;font-family:var(--mono);font-size:12px;margin:8px 0;line-height:1.7">
+  <div style="color:var(--text-muted);margin-bottom:4px">{{t "derp.pin_cli_label"}}</div>
+  {{if .RegionID}}
+  <code style="color:var(--accent)">sudo tailscale debug force-prefer-derp {{.RegionID}}</code>
+  <span style="color:var(--text-muted)">{{t "derp.pin_cli_temporary"}}</span>
+  {{else}}
+  <span style="color:var(--danger)">{{t "derp.pin_no_region"}}</span>
+  {{end}}
+  <div style="color:var(--text-muted);margin:8px 0 4px">{{t "derp.pin_perm_label"}}</div>
+  <div style="color:var(--text-muted);font-family:inherit">{{th "derp.pin_perm_body"}}</div>
+  <div style="color:var(--text-muted);margin:8px 0 4px">{{t "derp.pin_mobile_label"}}</div>
+  <code style="color:var(--accent)">Settings → Connection → Use DERP → {{.RegionName}} ({{.RegionCode}}:{{.RegionID}})</code>
+  <div style="color:var(--text-muted);font-family:inherit;margin-top:8px">{{th "derp.pin_row_link"}}</div>
+</div>
+{{end}}

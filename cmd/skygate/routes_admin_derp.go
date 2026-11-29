@@ -55,6 +55,11 @@ func registerAdminDerpRoutes(mux *http.ServeMux, authMW func(http.Handler) http.
 	mux.Handle("POST /admin/derp/relays/delete", authMW(http.HandlerFunc(adminSvc.PostAdminDerpRelaysDelete)))
 	mux.Handle("POST /admin/derp/relays/toggle", authMW(http.HandlerFunc(adminSvc.PostAdminDerpRelaysToggle)))
 	mux.Handle("POST /admin/derp/relays/test", authMW(http.HandlerFunc(adminSvc.PostAdminDerpRelaysTest)))
+	// B540 (2026-11-29) — «Проверить все» on the ROWS, so the deprecated
+	// /admin/derp/config form is no longer the only place that can ask a question
+	// about every relay at once (it probed derp.external_urls, the pre-1.3.17 seed
+	// list, not the rows headscale is told about).
+	mux.Handle("POST /admin/derp/relays/test-all", authMW(http.HandlerFunc(adminSvc.PostAdminDerpRelaysTestAll)))
 	// B296 — the relay probe address ("where can THIS container reach the
 	// relay"). Stored in global_settings and resolved per probe by
 	// internal/derpcfg (DB > .env SKYGATE_DERP_PROBE_HOST > none), so saving it
