@@ -43,7 +43,8 @@ has() { grep -q -E "$2" "$1" 2>/dev/null; }
 MIG="internal/db/migrations_v0_67_b221.go"
 DRIVER="internal/db/driver_postgres.go"
 AUDIT_GO="internal/db/audit_log.go"
-CLUSTER_GO="internal/feature/admin/cluster.go"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
+gosurface_cluster CLUSTER_GO
 DB_GO="internal/feature/admin/database.go"
 PAGES_GO="internal/feature/admin/admin_pages.go"
 TEMPLATE="internal/handlers/templates/admin/audit.html"

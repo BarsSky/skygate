@@ -9,6 +9,20 @@
 # FREEZES the list — a file may fall below the line (good), but a NEW one over it needs a
 # deliberate change here, exactly like the B525 budget and the B337 gofmt ratchet.
 #
+# STEP 3 (v1.5.283): internal/feature/admin/cluster.go (1 618 lines — the LAST Go file on this
+# register) split into six SECTION files: cluster_page.go (the page, its data types and the
+# 311-line collector), cluster_queries.go (the SQL reads: relay index, health reasons, audit
+# reason, credentials, ownership), cluster_helpers.go (the pure rule/parse helpers: the B359
+# reason table, parsers, time/DSN helpers, the health classifier), cluster_nodes.go (the six
+# node-lifecycle handlers), cluster_upgrade.go (the B222 rolling-upgrade orchestrator and the
+# B223 discover action) and cluster_invite.go (the invite pair and the shared redirect). The
+# list is explicit, not `cluster*.go`, because cluster_onboard_b342.go lives in the same
+# package and B342 contacts it separately. ELEVEN shell contracts read the file by name and
+# were renegotiated onto `gosurface_cluster`; the B525 budget row for collectClusterPageData
+# (311/41) followed its function into cluster_page.go. The register is now THREE files —
+# catalog_admin.go (i18n DATA) and the two migration chains (DATA), all deliberately not
+# split.
+#
 # STEP 2 (v1.5.282): internal/feature/exit_rules/reconciler.go (1 601 lines, the preferred-
 # exit reconciler) split into four SECTION files — reconciler_plan.go (the change/state types
 # and the pure planner), reconciler_liveness.go (the live gate, the alert throttle, the
@@ -27,9 +41,10 @@
 #      floor recorded here, and `go test ./internal/update/` passes;
 #   D. bookkeeping: this script is tracked, the block is in the catalog, and AGENTS.md
 #      indexes it;
-#   E. the RECONCILER split (step 2) is REAL: reconciler.go is gone, the four section files
-#      exist and are tracked, together they carry at least the original line count (nothing
-#      was dropped in the move), and the B229 surface still lives somewhere in them.
+#   E. every SECTION SPLIT is REAL: the old file is gone, its section files exist and are
+#      tracked, together they carry at least the original line count (nothing was dropped in
+#      the move), and the contracted surface still lives somewhere in them — the row runs for
+#      reconciler.go (step 2, v1.5.282) AND admin/cluster.go (step 3, v1.5.283).
 #
 # WHERE IT SKIPS: the test leg (C3) SKIPs when go is absent; everything else is source.
 set -uo pipefail
@@ -52,7 +67,7 @@ hdr()  { printf '\n\033[1m%s\033[0m\n' "$*"; }
 LINE=1500
 # Frozen list of files still over the line (the audit's five plus catalog_admin.go, which
 # is generated-style DATA — one entry per i18n string — and is deliberately not split).
-FROZEN="internal/i18n/catalog_admin.go internal/feature/admin/cluster.go internal/db/migrations_pg.go internal/db/migrations_sqlite.go"
+FROZEN="internal/i18n/catalog_admin.go internal/db/migrations_pg.go internal/db/migrations_sqlite.go"
 
 hdr "B532 — files over ${LINE} lines are a register, not a surprise"
 
@@ -123,36 +138,63 @@ else
   skip "C2: go not on PATH"
 fi
 
-# --- E: the reconciler split is real ---------------------------------------------
-E_MISS=""
-RECON=internal/feature/exit_rules
-[ ! -f "$RECON/reconciler.go" ] \
-  || E_MISS="${E_MISS}${RECON}/reconciler.go still exists — the section split did not happen"$'\n'
-RECON_TOTAL=0
-for f in "$RECON/reconciler_plan.go" "$RECON/reconciler_liveness.go" \
-         "$RECON/reconciler_run.go" "$RECON/reconciler_apply.go"; do
-  if [ ! -f "$f" ]; then
-    E_MISS="${E_MISS}${f} is missing (a section was dropped, not moved)"$'\n'
-    continue
+# --- E: every SECTION SPLIT is real ---------------------------------------------
+# verify_split <label> <old-file> <min-total-lines> <files...> -- <symbols...>
+#   The row that catches "deleted, not moved": the old file must be GONE, every section file
+#   must exist and be tracked by git (trap 11), together they must carry at least the floor,
+#   and the symbols the package is contracted on must still be somewhere in them. The floor is
+#   below the original size because each new file pays for its own package clause and import
+#   block, and imports are pruned per file.
+verify_split() {
+  local label="$1" old="$2" floor="$3"; shift 3
+  local files="" miss="" total=0 f n sym
+  while [ $# -gt 0 ] && [ "$1" != "--" ]; do files="$files $1"; shift; done
+  [ "${1:-}" = "--" ] && shift
+  [ ! -f "$old" ] || miss="${miss}${old} still exists — the section split did not happen"$'\n'
+  for f in $files; do
+    if [ ! -f "$f" ]; then
+      miss="${miss}${f} is missing (a section was dropped, not moved)"$'\n'
+      continue
+    fi
+    git ls-files --error-unmatch "$f" >/dev/null 2>&1 \
+      || miss="${miss}${f} is NOT tracked by git (trap 11)"$'\n'
+    n="$(wc -l < "$f" 2>/dev/null || echo 0)"
+    total=$((total + ${n:-0}))
+  done
+  [ "$total" -ge "$floor" ] \
+    || miss="${miss}the ${label} sections carry only ${total} lines (floor ${floor}) — code was dropped, not moved"$'\n'
+  for sym in "$@"; do
+    # shellcheck disable=SC2086  # deliberate: the file list is a word list
+    grep -q "^func .*${sym}" $files 2>/dev/null \
+      || miss="${miss}the ${label} surface lost ${sym}"$'\n'
+  done
+  if [ -z "$miss" ]; then
+    ok "E/${label}: the old file is gone, its sections are tracked, they carry ${total} lines and the contracted surface is intact"
+  else
+    while IFS= read -r l; do [ -n "$l" ] && bad "E/${label}: $l"; done <<< "$miss"
   fi
-  git ls-files --error-unmatch "$f" >/dev/null 2>&1 \
-    || E_MISS="${E_MISS}${f} is NOT tracked by git (trap 11)"$'\n'
-  n="$(wc -l < "$f" 2>/dev/null || echo 0)"
-  RECON_TOTAL=$((RECON_TOTAL + ${n:-0}))
-done
-# The original file was 1 601 lines; the floor is deliberately below it because each new
-# file pays for its own package clause and import block, and imports are pruned per file.
-[ "$RECON_TOTAL" -ge 1500 ] \
-  || E_MISS="${E_MISS}the four section files carry only ${RECON_TOTAL} lines — the original reconciler.go was 1 601, so code was dropped"$'\n'
-for sym in PlanDevicePrefChange ReconcileDeviceExitNodePrefs applyReconcilerChange collectDevicePrefState; do
-  grep -q "^func .*${sym}" "$RECON"/reconciler_*.go 2>/dev/null \
-    || E_MISS="${E_MISS}the B229 surface lost ${sym}"$'\n'
-done
-if [ -z "$E_MISS" ]; then
-  ok "E: reconciler.go is split into four tracked section files carrying ${RECON_TOTAL} lines (the original was 1 601) and the B229 surface is intact"
-else
-  while IFS= read -r l; do [ -n "$l" ] && bad "E: $l"; done <<< "$E_MISS"
-fi
+}
+
+# v1.5.282 (B532 step 2): reconciler.go 1 601 -> four sections
+verify_split reconciler internal/feature/exit_rules/reconciler.go 1500 \
+  internal/feature/exit_rules/reconciler_plan.go \
+  internal/feature/exit_rules/reconciler_liveness.go \
+  internal/feature/exit_rules/reconciler_run.go \
+  internal/feature/exit_rules/reconciler_apply.go -- \
+  PlanDevicePrefChange ReconcileDeviceExitNodePrefs applyReconcilerChange collectDevicePrefState
+
+# v1.5.283 (B532 step 3): admin/cluster.go 1 618 -> six sections
+verify_split cluster internal/feature/admin/cluster.go 1550 \
+  internal/feature/admin/cluster_page.go \
+  internal/feature/admin/cluster_queries.go \
+  internal/feature/admin/cluster_helpers.go \
+  internal/feature/admin/cluster_nodes.go \
+  internal/feature/admin/cluster_upgrade.go \
+  internal/feature/admin/cluster_invite.go -- \
+  GetAdminCluster collectClusterPageData PostAdminClusterNodeAdd PostAdminClusterNodeRemove \
+  PostAdminClusterNodeDrain PostAdminClusterNodeRejoin PostAdminClusterNodeDrainRemove \
+  PostAdminClusterNodeApprove PostAdminClusterUpgrade PostAdminClusterDiscover \
+  PostAdminClusterInviteGenerate PostAdminClusterInviteRevoke
 
 # --- D: bookkeeping -------------------------------------------------------------
 D_MISS=""

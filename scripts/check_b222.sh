@@ -62,7 +62,8 @@ NODE_GO="internal/cluster/node.go"
 UPGRADE_GO="internal/cluster/upgrade.go"
 TEST_NEW="internal/cluster/upgrade_b222_test.go"
 AUDIT_GO="internal/db/cluster_audit.go"
-HANDLER_GO="internal/feature/admin/cluster.go"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
+gosurface_cluster HANDLER_GO
 gosurface MAIN_GO cmd/skygate/*.go
 TEMPLATE="internal/handlers/templates/admin/cluster.html"
 CATALOG="internal/i18n/catalog_admin.go"

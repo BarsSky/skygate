@@ -33,7 +33,8 @@ has() { grep -q -E "$2" "$1" 2>/dev/null; }
 
 NODE_GO="internal/cluster/node.go"
 DB_GO="internal/db/cluster_audit.go"
-CLUSTER_GO="internal/feature/admin/cluster.go"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
+gosurface_cluster CLUSTER_GO
 HA_GO="internal/feature/admin/ha.go"
 gosurface MAIN_GO cmd/skygate/*.go
 CLUSTER_HTML="internal/handlers/templates/admin/cluster.html"

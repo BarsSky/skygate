@@ -44,7 +44,8 @@ CANDIDATES=internal/db/cluster_sql_b291.go
 DAEMON=cmd/skygate/cluster.go
 PROBE=cmd/skygate/heartbeat_readiness_b464.go
 HANDLERS=internal/feature/cluster/handlers.go
-ADMIN=internal/feature/admin/cluster.go
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
+gosurface_cluster ADMIN
 TMPL=internal/handlers/templates/admin/cluster.html
 EN_RU=internal/i18n/catalog_admin.go
 H446=internal/feature/admin/backup_stale_cause_b446.go

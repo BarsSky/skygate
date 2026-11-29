@@ -22,7 +22,8 @@ ok() { printf "[ok]   %s\n" "$1"; ok_count=$((ok_count+1)); }
 fail() { printf "[FAIL] %s\n" "$1"; exit 1; }
 has() { grep -q -E "$2" "$1" 2>/dev/null; }
 
-CLUSTER_GO="internal/feature/admin/cluster.go"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
+gosurface_cluster CLUSTER_GO
 CLUSTER_HTML="internal/handlers/templates/admin/cluster.html"
 CATALOG="internal/i18n/catalog_admin.go"
 TEST="internal/feature/admin/cluster_b216_test.go"

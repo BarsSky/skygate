@@ -46,7 +46,8 @@ has() { grep -q -E "$2" "$1" 2>/dev/null; }
 DISC_GO="internal/cluster/discovery.go"
 TEST_NEW="internal/cluster/discovery_b223_test.go"
 AUDIT_GO="internal/db/cluster_audit.go"
-HANDLER_GO="internal/feature/admin/cluster.go"
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
+gosurface_cluster HANDLER_GO
 gosurface MAIN_GO cmd/skygate/*.go
 SERVICE_GO="internal/feature/admin/service.go"
 TEMPLATE="internal/handlers/templates/admin/cluster.html"

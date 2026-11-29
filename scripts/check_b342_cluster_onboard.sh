@@ -49,6 +49,7 @@ I18N=internal/i18n/catalog_admin.go
 # this row reads the PACKAGE surface instead of one file.
 . scripts/lib/gosurface.sh
 gosurface ROUTES cmd/skygate/*.go || { echo "B342: cannot read the cmd/skygate surface" >&2; exit 2; }
+gosurface_cluster CLUSTER_PANEL || { echo "B342: cannot read the /admin/cluster surface" >&2; exit 2; }
 CAT=scripts/verify_pre_deploy.sh
 
 for f in "$GO" "$TPL" "$I18N" "$ROUTES" "$CAT"; do
@@ -72,7 +73,7 @@ if grep -q '^func (s \*Service) consumeClusterOnboard(' "$GO"; then
 else
   bad "A3: consumeClusterOnboard is missing — the page could not render the block"
 fi
-if grep -q 'data.Onboard = s.consumeClusterOnboard(boot)' internal/feature/admin/cluster.go; then
+if grep -q 'data.Onboard = s.consumeClusterOnboard(boot)' "$CLUSTER_PANEL"; then
   ok "A4: GET /admin/cluster consumes ?boot= into the page data"
 else
   bad "A4: the cluster page does not consume ?boot= — the block would never be rendered"
@@ -87,7 +88,7 @@ if grep -q 'cluster.EnsureCluster(s.dbc(), clusterID, clusterID)' "$GO"; then
 else
   bad "A5: the onboard action assumes the cluster row exists — on a fresh primary it fails with an FK error"
 fi
-if grep -q 'cluster.EnsureCluster' internal/feature/admin/cluster.go; then
+if grep -q 'cluster.EnsureCluster' "$CLUSTER_PANEL"; then
   ok "A6: the older per-row node-add action does too (same FK, same failure)"
 else
   bad "A6: PostAdminClusterNodeAdd still assumes the cluster row exists"

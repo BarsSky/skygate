@@ -73,7 +73,8 @@ NODE=internal/cluster/node.go
 JOIN=internal/cluster/join.go
 INVITE=internal/cluster/invite.go
 CLUSTER_CLI=cmd/skygate/cluster.go
-ADMIN_CLUSTER=internal/feature/admin/cluster.go
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
+gosurface_cluster ADMIN_CLUSTER
 ADMIN_HA=internal/feature/admin/ha.go
 ELECTOR=internal/elector/elector.go
 FAILOVER=internal/db/cluster_failover.go
@@ -94,7 +95,12 @@ internal/db/cluster_drill.go
 internal/db/cluster_failover.go
 internal/db/cluster_patroni.go
 internal/elector/elector.go
-internal/feature/admin/cluster.go
+internal/feature/admin/cluster_page.go
+internal/feature/admin/cluster_queries.go
+internal/feature/admin/cluster_helpers.go
+internal/feature/admin/cluster_nodes.go
+internal/feature/admin/cluster_upgrade.go
+internal/feature/admin/cluster_invite.go
 internal/feature/admin/ha.go
 cmd/skygate/cluster.go
 "

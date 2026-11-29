@@ -70,9 +70,10 @@ grep_q() {
 }
 
 # 1. Handler file
-file_exists "internal/feature/admin/cluster.go" \
-    && check "handler file: internal/feature/admin/cluster.go" ok \
-    || check "handler file: internal/feature/admin/cluster.go" fail
+gosurface_cluster CLUSTER_GO
+[ -s "$CLUSTER_GO" ] \
+    && check "handler surface: the six /admin/cluster section files (B532 step 3)" ok \
+    || check "handler surface: the six /admin/cluster section files (B532 step 3)" fail
 
 # 2. Template file
 file_exists "internal/handlers/templates/admin/cluster.html" \
@@ -91,12 +92,12 @@ grep_q 'mux\.Handle\("GET /admin/cluster"' "$SKY_MAIN" \
     || check "route GET /admin/cluster registered in main.go" fail
 
 # 5. Service method
-grep_q 'func \(s \*Service\) GetAdminCluster\(' "internal/feature/admin/cluster.go" \
+grep_q 'func \(s \*Service\) GetAdminCluster\(' "$CLUSTER_GO" \
     && check "Service.GetAdminCluster method exists" ok \
     || check "Service.GetAdminCluster method exists" fail
 
 # 6. Page data type
-grep_q 'type clusterPageData struct' "internal/feature/admin/cluster.go" \
+grep_q 'type clusterPageData struct' "$CLUSTER_GO" \
     && check "clusterPageData struct defined" ok \
     || check "clusterPageData struct defined" fail
 
