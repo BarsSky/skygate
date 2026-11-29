@@ -16,7 +16,12 @@
 267	32	internal/feature/admin/derp.go	collectDerpStatus
 313	41	internal/feature/admin/devices.go	GetAdminDevices
 222	36	internal/feature/admin/devices.go	PostAdminDeviceTransfer
-413	59	internal/feature/admin/exit_nodes_page.go	AdminExitNodes
+# DELIBERATE BILL (B538, v1.5.289): AdminExitNodes renders the IPv6-uplink banner, whose
+# count is computed from the exit_servers rows the page already loaded. The handler was at
+# its frozen 413, so the addition is billed here, with the reason, rather than silently
+# split inside another block. Split candidate: the banner/count preparation is ~16 lines
+# and belongs in a helper next time this handler is touched (see B532).
+429	61	internal/feature/admin/exit_nodes_page.go	AdminExitNodes
 213	26	internal/feature/admin/ha.go	collectHAPageData
 224	28	internal/feature/admin/system_tests_history.go	ComputeTestHistory
 282	17	internal/feature/admin/update.go	renderUpdatePage
