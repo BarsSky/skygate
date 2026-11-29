@@ -222,6 +222,10 @@ See also [`features.md`](features.md).
 
 ---
 
+**L-83 — A block's contract can be green while the tree is not: `go test` is not `staticcheck` (B539, B540, 2026-11-29).** Two blocks shipped in one evening; both had a new `scripts/check_bNNN_*.sh` with a row that runs `go test`, both were green locally and in the diff-scoped gate, and both PRs came back RED from the same job — the full catalog's **B95**, which is the only place `staticcheck` runs. One finding was `SA4006` in a **test fixture** (`planted := …[:0]` immediately overwritten, so the first value is never used); the other block's own new route had quietly raised B528's per-family registration count, which the move-verbatim contract deliberately freezes. Three rules follow. **(1) A contract must run the same *kinds* of check the catalog does, or it is only a subset.** `go test` proves behaviour, `staticcheck` proves shape; a block whose only Go row is `go test` has an unguarded half — run `staticcheck` for the touched packages inside the contract (or accept that CI will be the first to look, and pay a 25-minute round trip). **(2) Counts that freeze a refactor are contracts too.** B528 counts each registry's registrations because "moved verbatim" is only provable as a number; ADDING a route to a moved family must re-earn the number in the same commit, with the reason written next to it — the same discipline as the B525 complexity budget. **(3) Filtered staticcheck is not staticcheck.** B95 fails on a fixed list of check IDs (U1000/SA5011/ST1019/SA4010/SA4006/SA4017/S1011/S1031/S1039) and the tree carries unrelated findings outside it (S1009); reproducing B95 locally means applying **its filter**, not reading raw `staticcheck` output — otherwise a clean run and a red gate coexist and neither is wrong.
+
+---
+
 ## 8. Release & self-update
 
 See also [`UPDATE.md`](UPDATE.md), [`deploy.md`](deploy.md).
