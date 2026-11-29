@@ -37,6 +37,15 @@ PASS=0
 FAIL=0
 [ -d /home/skyadmin/skygate ] && REPO=/home/skyadmin/skygate || REPO="$(git rev-parse --show-toplevel 2>/dev/null || echo .)"
 
+# B529: the preferred badge cell moved into the page's PARTIAL, so the page is read as a
+# SURFACE (body + partials). The assertion is unchanged.
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
+ADM_TPL="$REPO/internal/handlers/templates/admin/exit_rules.html"
+if [ -f "$REPO/internal/handlers/templates/admin/exit_rules_partials.html" ]; then
+  gosurface ADM_TPL "$REPO/internal/handlers/templates/admin/exit_rules.html" \
+                    "$REPO/internal/handlers/templates/admin/exit_rules_partials.html"
+fi
+
 check_eq() {
   local label="$1" expected="$2" actual="$3"
   if [ "$actual" = "$expected" ]; then
@@ -124,7 +133,7 @@ check_ge "F-eq-pending" 1 "$(count "$REPO/internal/handlers/templates/exit_rules
 check_ge "F-eq-wrong" 1 "$(count "$REPO/internal/handlers/templates/exit_rules.html" 'eq \$status "wrong"')"
 
 # G. /admin/exit-rules template uses .ApprovedInHeadscale
-check_ge "G" 1 "$(count "$REPO/internal/handlers/templates/admin/exit_rules.html" '\.ApprovedInHeadscale')"
+check_ge "G" 1 "$(count "$ADM_TPL" '\.ApprovedInHeadscale')"
 
 # H. form_my_rules.go passes StatusByRuleID to the template (GetMyExitRules moved here)
 check_ge "H" 1 "$(count "$REPO/internal/feature/exit_rules/form_my_rules.go" '"StatusByRuleID":\s*statusByRuleID')"

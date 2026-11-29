@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"html/template"
+	"io/fs"
 	"strings"
 	"testing"
 
@@ -32,6 +33,11 @@ import (
 // it), and a template set that parses only the body would fail with «no such
 // template "rules-pager"» — the admin page did exactly that. The helper therefore
 // parses the pager file first, so every body sees the same define production sees.
+//
+// B529: the admin page's rule-row cells are the same kind of shared define
+// (templates/admin/exit_rules_partials.html, three call sites deduplicated into one). A
+// partial is part of the set a page needs, so the helper parses EVERY partial file rather
+// than gaining one line per partial — production already parses the whole tree.
 func loadExitRulesBody(t *testing.T, file string) *template.Template {
 	t.Helper()
 	read := func(name string) string {
@@ -56,6 +62,17 @@ func loadExitRulesBody(t *testing.T, file string) *template.Template {
 	})
 	if _, err := tpl.Parse(read("templates/rules_pager.html")); err != nil {
 		t.Fatalf("parse templates/rules_pager.html: %v", err)
+	}
+	// Every *_partials.html under templates/ is part of the set, exactly as production parses
+	// it. A new partial needs NO test change: this glob covers it.
+	partials, err := fs.Glob(templatesFS, "templates/*/*_partials.html")
+	if err != nil {
+		t.Fatalf("glob partials: %v", err)
+	}
+	for _, pf := range partials {
+		if _, err := tpl.Parse(read(pf)); err != nil {
+			t.Fatalf("parse %s: %v", pf, err)
+		}
 	}
 	if _, err := tpl.Parse(read(file)); err != nil {
 		t.Fatalf("parse %s: %v", file, err)

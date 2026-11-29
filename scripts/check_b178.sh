@@ -58,6 +58,16 @@ PASS=0
 FAIL=0
 [ -d /home/skyadmin/skygate ] && REPO=/home/skyadmin/skygate || REPO="$(git rev-parse --show-toplevel 2>/dev/null || echo .)"
 
+# B529: the admin page's rule-row cells (the preferred badge among them) moved into the page's
+# PARTIAL, so this contract reads the page SURFACE — body + partials — the same way the Go
+# contracts read a package surface. The assertion itself is unchanged.
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
+ADM_TPL="$REPO/internal/handlers/templates/admin/exit_rules.html"
+if [ -f "$REPO/internal/handlers/templates/admin/exit_rules_partials.html" ]; then
+  gosurface ADM_TPL "$REPO/internal/handlers/templates/admin/exit_rules.html" \
+                    "$REPO/internal/handlers/templates/admin/exit_rules_partials.html"
+fi
+
 check_ge() {
   local label="$1" min="$2" actual="$3"
   if [ "$actual" -ge "$min" ] 2>/dev/null; then
@@ -145,15 +155,15 @@ if [ -f "$REPO/internal/feature/exit_rules/form_admin.go" ]; then
 fi
 
 # H. template uses .PreferredHost directly
-if [ -f "$REPO/internal/handlers/templates/admin/exit_rules.html" ]; then
-  check_ge "H" 1 "$(count "$REPO/internal/handlers/templates/admin/exit_rules.html" '\.PreferredHost')"
-  check_eq "H-no-inner-range" "0" "$(count "$REPO/internal/handlers/templates/admin/exit_rules.html" 'range \$ar := \$\.RulesAnnotated')"
+if [ -f "$ADM_TPL" ]; then
+  check_ge "H" 1 "$(count "$ADM_TPL" '\.PreferredHost')"
+  check_eq "H-no-inner-range" "0" "$(count "$ADM_TPL" 'range \$ar := \$\.RulesAnnotated')"
 else
   check_eq "H" ">=1" "0"
 fi
 
 # I. yellow DBG span is gone (visual debug aid)
-check_eq "I" "0" "$(count "$REPO/internal/handlers/templates/admin/exit_rules.html" 'background:yellow')"
+check_eq "I" "0" "$(count "$ADM_TPL" 'background:yellow')"
 
 # J. B178 test file exists
 if [ -f "$REPO/internal/feature/exit_rules/form_admin_b178_test.go" ]; then
