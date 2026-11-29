@@ -41,12 +41,33 @@ type headscaleServiceView struct {
 	// verdict actually describe the service this page just measured.
 	Pending     headscale.ServicePending
 	PostRestart headscale.PostRestart
+	// B539: the post-restart verdict RESOLVED TO TEXT. It used to be a page-data key,
+	// but the template reads it INSIDE {{with .Service}}, where `.` is this struct — so
+	// the lookup failed and the whole page rendered as an error string (the operator's
+	// screenshot). Display-ready text belongs here with StateKey/RestartBlock.
+	PostRestartText string
 	// B429: times are formatted in the INSTALL's zone and handed to the template as
 	// strings. A template that calls .Format itself renders in the server's zone,
 	// which is how the operator got «05:12» for an 08:12 Moscow release.
 	MeasuredAtText  string
 	PendingSinceTxt string
 }
+
+// HeadscaleServiceView is headscaleServiceView under an exported name, so the rendering layer can
+// EXECUTE this card with a real view value.
+//
+// B539 (2026-11-29) — WHY THE ALIAS EXISTS. The card lives inside `{{with .Service}}`, where `.` is
+// this struct, and an unexported type cannot be constructed by `internal/handlers` — so no test
+// could run the template against the real model, and the page shipped with `.PostRestartText` read
+// from PAGE DATA while the dot pointed at this struct: the whole layout died with
+//
+//	can't evaluate field PostRestartText in type admin.headscaleServiceView
+//
+// `internal/handlers/headscale_page_render_b539_test.go` now executes the real template with this
+// value, which is the same guard B448 shipped for `/admin/derp/relays` (it exports `DerpRelayRows`
+// for the same reason). A type alias, not a wrapper: the render test must see the REAL field set,
+// because a wrapper would let the two drift apart again.
+type HeadscaleServiceView = headscaleServiceView
 
 // buildHeadscaleServiceView measures the service. Bounded: the whole collection
 // (manager commands, DNS, a 2.5 s API probe, the B272 policy audit) runs under one
@@ -146,9 +167,12 @@ func (s *Service) GetAdminHeadscale(w http.ResponseWriter, r *http.Request) {
 	// B535: the ordered verdict is resolved to text HERE, so the template never has
 	// to compare a typed string constant (a comparison Go's template engine would
 	// have to type-switch on).
-	postRestartText := ""
+	// B539: resolved ON the view (the template reads it inside a context whose `.` is
+	// the view), with the request's language — the same rule the card's other text
+	// fields follow.
+	svc.PostRestartText = ""
 	if svc.PostRestart != headscale.PostRestartNone {
-		postRestartText = i18n.T(lang, "headscale_service.post_restart_"+string(svc.PostRestart))
+		svc.PostRestartText = i18n.T(lang, "headscale_service.post_restart_"+string(svc.PostRestart))
 	}
 
 	// Flash values: the B533 codes are translated; everything else is passed
@@ -163,22 +187,21 @@ func (s *Service) GetAdminHeadscale(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.Backend.RenderWithLayout(w, r, "admin/headscale.html", c, map[string]any{
-		"Page":            "admin/headscale",
-		"Title":           i18n.T(lang, "title.admin_headscale"),
-		"StateKey":        stateKey,
-		"StateText":       i18n.T(lang, stateKey),
-		"MonitorOK":       monitorOK,
-		"Pinned":          pinned,
-		"Version":         version,
-		"Latest":          latest,
-		"Update":          update,
-		"Breaking":        brk,
-		"CheckedAt":       checkedAt,
-		"History":         history,
-		"Service":         svc,
-		"PostRestartText": postRestartText,
-		"FlashSuccess":    flashOK,
-		"FlashError":      flashErr,
+		"Page":         "admin/headscale",
+		"Title":        i18n.T(lang, "title.admin_headscale"),
+		"StateKey":     stateKey,
+		"StateText":    i18n.T(lang, stateKey),
+		"MonitorOK":    monitorOK,
+		"Pinned":       pinned,
+		"Version":      version,
+		"Latest":       latest,
+		"Update":       update,
+		"Breaking":     brk,
+		"CheckedAt":    checkedAt,
+		"History":      history,
+		"Service":      svc,
+		"FlashSuccess": flashOK,
+		"FlashError":   flashErr,
 	})
 }
 
