@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"log"
 	"strings"
-
-	"skygate/internal/db"
 )
 
 // ReconcileDeviceExitNodePrefs walks the (user, device)
@@ -45,14 +43,14 @@ func (s *Service) ReconcileDeviceExitNodePrefs(ctx context.Context, n Reconciler
 
 	// B356: one health read for the whole pass. Every relay's last verdict is what
 	// answers "can the relay this preference names carry traffic at all?".
-	health := loadRelayHealth(s.dbc())
+	health := loadRelayHealth(s.prefStore())
 	// B361: and one read of the assignment table, so the pass can answer the OTHER
 	// half — "does that relay serve anything this device can use?" — for a device
 	// whose rule set is empty and which therefore has no per-device owner to
 	// compare against. Keyed by TAG (the same shape the ACL pin uses, so the
 	// planner, the page and the generated policy can never disagree about which
 	// relay a preference names).
-	ownerTagsByPrefix, ownershipKnown := loadOwnerTagByPrefix(s.dbc())
+	ownerTagsByPrefix, ownershipKnown := s.prefStore().OwnerTagsByPrefix()
 
 	// Step 1: every (user, device) pair that has
 	// `device_rules` rows. We need the (user_id,
@@ -90,7 +88,7 @@ func (s *Service) ReconcileDeviceExitNodePrefs(ctx context.Context, n Reconciler
 
 	// Step 1b (B356): and every device that already HAS a preference, whether or
 	// not a rule still names it. This is the population the live incident lived in.
-	if prefRows, perr := db.ListAllDeviceExitNodePrefs(s.dbc()); perr != nil {
+	if prefRows, perr := s.prefStore().ListAllPrefs(); perr != nil {
 		log.Printf("preferred-reconciler: list preference rows: %v — the stale-preference pass skips this tick", perr)
 	} else {
 		for _, p := range prefRows {
@@ -194,7 +192,7 @@ func (s *Service) collectDevicePrefState(ctx context.Context, userID int64, user
 		DeviceHostname: hostname,
 	}
 	// Existing pref.
-	existing, _ := db.GetDeviceExitNodePref(s.dbc(), userID, hostname)
+	existing, _ := s.prefStore().GetPref(userID, hostname)
 	state.ExistingPrefTag = existing.ExitNodeTag
 	state.ExistingPrefVia = existing.ViaEnabled
 	// B399: a row the operator removed BY HAND (kept, empty, flagged) is a decision,
@@ -324,7 +322,7 @@ func (s *Service) collectDevicePrefState(ctx context.Context, userID int64, user
 	state.DominantExitHostname = dominant
 	// Canonical tag for the dominant exit_node.
 	if dominant != "" {
-		state.CanonicalTag, _ = db.NormalizeExitNodeTag(s.dbc(), dominant)
+		state.CanonicalTag, _ = s.prefStore().NormalizeTag(dominant)
 	}
 	// B341 (2026-10-01) / B345 (2026-10-03): ask the assignment table which relay
 	// the DATA plane would use for the prefixes these rules cover.
@@ -343,7 +341,7 @@ func (s *Service) collectDevicePrefState(ctx context.Context, userID int64, user
 	// prefixes AND it carries a per-node tag — otherwise the previous behaviour is
 	// unchanged.
 	if totalRules > 0 {
-		owners, err := db.OwnerTagCountsForDeviceRules(s.dbc(), userID, hostname)
+		owners, err := s.prefStore().OwnerTagCounts(userID, hostname)
 		if err != nil {
 			// Not fatal: the caller logs and skips this device, exactly as it does
 			// for a failed rule aggregation.
@@ -352,7 +350,7 @@ func (s *Service) collectDevicePrefState(ctx context.Context, userID int64, user
 		state.OwnerDistinct = len(owners)
 		if state.OwnerDistinct == 1 {
 			for owner := range owners {
-				state.OwnerCanonicalTag, _ = db.NormalizeExitNodeTag(s.dbc(), owner)
+				state.OwnerCanonicalTag, _ = s.prefStore().NormalizeTag(owner)
 			}
 		}
 	}

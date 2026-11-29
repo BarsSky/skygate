@@ -205,7 +205,10 @@ if [ "$missing" -eq 0 ]; then
   else
     bad "C2: the reconciler cannot state that the pinned relay serves 0 prefixes"
   fi
-  if grep -q 'func loadOwnerTagByPrefix' "$REC" && grep -q 'prefixowner.TagsByHost' "$REC"; then
+  # B530 step 1: the read moved behind the reconciler's data-layer door
+  # (sqlPrefStore.OwnerTagsByPrefix). The property is the same one B361 asserted: the
+  # reconciler must take ownership from the SAME prefixowner projection the ACL pin uses.
+  if grep -q 'OwnerTagsByPrefix' "$REC" && grep -q 'prefixowner.TagsByHost' "$REC"; then
     ok "C3: the ownership facts come from the SAME projection the ACL pin uses (prefixowner)"
   else
     bad "C3: the reconciler reads ownership from a second source — the two halves can disagree again"

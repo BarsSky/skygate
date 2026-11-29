@@ -111,6 +111,10 @@ type Service struct {
 	// DNS lookups (a network dependency in a unit test, and a flaky one), and the
 	// flash it renders could not be asserted at all. Same pattern as SyncRoutes.
 	ResolvePass func() (added, removed int, err error)
+	// prefs (B530) is the reconciler's data-layer boundary; nil means "build the SQL one
+	// from DB". It is unexported on purpose: production has exactly one implementation, and
+	// the only other caller is a test (see TestB530_ApplyTailRunsAgainstAFakeStore).
+	prefs prefStore
 }
 
 // runResolvePass is the single call site: the button and any future caller go

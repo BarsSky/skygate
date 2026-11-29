@@ -194,6 +194,13 @@ gosurface() {
 # rename pass legitimately does — the exclusion IS the contract, so it is spelled out here
 # once instead of in fourteen scripts. Resolved from the SCRIPT location, so a caller that
 # has not cd'ed to the repo root yet can still read the surface.
+#
+# B530 step 1 (v1.5.284): the reconciler's data layer became ONE door behind prefStore, in
+# pref_store_b530.go. That file is part of the same SURFACE: B341/B356/B361 assert the data
+# access as their evidence (the assignment table, the preference table, the monitor's
+# snapshot, the shared prefixowner projection), and narrowing their patterns to whatever
+# the refactor happened to leave in the section files would weaken three contracts to fix a
+# move. Including the door keeps every assertion AND puts the door under them.
 gosurface_reconciler() {
   local _gr_root
   _gr_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -201,7 +208,8 @@ gosurface_reconciler() {
     "$_gr_root/internal/feature/exit_rules/reconciler_plan.go" \
     "$_gr_root/internal/feature/exit_rules/reconciler_liveness.go" \
     "$_gr_root/internal/feature/exit_rules/reconciler_run.go" \
-    "$_gr_root/internal/feature/exit_rules/reconciler_apply.go"
+    "$_gr_root/internal/feature/exit_rules/reconciler_apply.go" \
+    "$_gr_root/internal/feature/exit_rules/pref_store_b530.go"
 }
 
 # gosurface_cluster VAR — the /admin/cluster handler SURFACE.
