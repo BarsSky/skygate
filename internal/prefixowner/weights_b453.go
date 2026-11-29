@@ -137,8 +137,9 @@ func LoadWeights(d *sql.DB) (Weights, []string) {
 	if d == nil {
 		return Weights{}, nil
 	}
-	var raw string
-	if err := d.QueryRow(`SELECT value FROM global_settings WHERE key = $1`, SettingWeights).Scan(&raw); err != nil {
+	// B530 step 2: through the settings door (the read, not the parsing).
+	raw, err := dbSettings{d: d}.Get(SettingWeights, "")
+	if err != nil {
 		return Weights{}, nil
 	}
 	return ParseWeights(raw)
