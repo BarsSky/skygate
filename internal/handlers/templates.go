@@ -32,12 +32,39 @@ type Templates struct {
 // which read the per-request language from i18n.GlobalLang (atomic.Value).
 // The caller (renderWithLayout / render) MUST call i18n.SetLang(lang)
 // before ExecuteTemplate so the helpers see the right catalog.
-func LoadTemplates() *Templates {
-	t := template.New("root")
+// templateDict builds a map for a PARTIAL's arguments (B529, v1.5.288).
+//
+// WHY IT EXISTS: Go's template language has no literal constructor, and `{{template "x" .}}`
+// passes exactly ONE value — so a partial that needs several (the preferred badge needs the rule
+// row, the page root and two optional strings) could not exist, and the user rules page ended up
+// with five DIVERGED copies of that badge. Odd argument counts and non-string keys are errors,
+// not silent zero values: a partial called with the wrong shape must fail at the call site, where
+// the fix is.
+//
+// It is a named function rather than a closure inside the FuncMap literal because LoadTemplates is
+// a BUDGETED function (B525) — a closure there grows the budget of a function nobody can test.
+func templateDict(kv ...any) (map[string]any, error) {
+	if len(kv)%2 != 0 {
+		return nil, fmt.Errorf("dict: odd number of arguments (%d)", len(kv))
+	}
+	m := make(map[string]any, len(kv)/2)
+	for i := 0; i < len(kv); i += 2 {
+		key, ok := kv[i].(string)
+		if !ok {
+			return nil, fmt.Errorf("dict: argument %d is a key but is not a string", i)
+		}
+		m[key] = kv[i+1]
+	}
+	return m, nil
+}
 
-	// First pass: register renderBody placeholder so ParseFS doesn't fail.
-	// We'll re-register with the real impl after parsing bodies.
-	t.Funcs(template.FuncMap{
+// templateFuncMap is every template helper, assembled once (B525, v1.5.288).
+//
+// It lives outside LoadTemplates because that function is budgeted: a helper is not the
+// parser's business, and the ratchet caught the coupling when `dict` arrived (B529). A named
+// function is also the only way to test a helper without building a template.
+func templateFuncMap() template.FuncMap {
+	return template.FuncMap{
 		"t": func(key string) string {
 			lang, _ := i18n.GlobalLang.Load().(string)
 			return i18n.GlobalCatalog.T(lang, key)
@@ -46,6 +73,14 @@ func LoadTemplates() *Templates {
 			lang, _ := i18n.GlobalLang.Load().(string)
 			return i18n.GlobalCatalog.Tf(lang, key, args...)
 		},
+		// B529 (v1.5.288): `dict` builds a map for a PARTIAL's arguments. Go's template
+		// language has no literal constructor, and `{{template "x" .}}` passes exactly ONE
+		// value — so a partial that needs several (the preferred badge needs the rule row,
+		// the page root and two optional strings) could not exist, and the user rules page
+		// ended up with five DIVERGED copies of that badge instead of one. Odd argument
+		// counts and non-string keys are errors, not silent zero values: a partial called
+		// with the wrong shape must fail at the call site, where the fix is.
+		"dict": templateDict,
 		// B452: the page-data Title is resolved here, in ONE place, because every
 		// handler writes it itself. Handled: a catalogue key (the B450 defect), a
 		// known English literal (the pre-B452 debt), anything else verbatim.
@@ -207,7 +242,18 @@ func LoadTemplates() *Templates {
 		"hasPrefix": func(s, prefix string) bool {
 			return strings.HasPrefix(s, prefix)
 		},
-	})
+	}
+}
+
+func LoadTemplates() *Templates {
+	t := template.New("root")
+
+	// First pass: register renderBody placeholder so ParseFS doesn't fail.
+	// We'll re-register with the real impl after parsing bodies.
+	// B525 (v1.5.288): the helpers are assembled in their own function. LoadTemplates is a
+	// BUDGETED function, and ~180 lines of funcmap inside it made the PARSER's size depend on
+	// how many template helpers exist — the ratchet caught exactly that when `dict` was added.
+	t.Funcs(templateFuncMap())
 
 	// Collect body files (everything except layout.html)
 	var bodyFiles []string

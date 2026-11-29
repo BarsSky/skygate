@@ -85,9 +85,13 @@ if grep -qF 'PostAdminDeviceAdopt' "$MAIN"; then
   ok "PostAdminDeviceAdopt wired into main.go"
 else bad "main.go must reference PostAdminDeviceAdopt"; fi
 # Also check AdoptionCandidates is passed to the template
-if grep -qF '"AdoptionCandidates": s.findAdoptionCandidates' internal/feature/admin/devices.go; then
-  ok "GetAdminDevices populates AdoptionCandidates"
-else bad "GetAdminDevices must populate AdoptionCandidates in template context"; fi
+# RENEGOTIATED 2026-11-29: the assertion was an EXACT string with one space and no argument,
+# which gofmt never produces (it aligns struct-literal keys) and which stopped matching when the
+# helper grew its request argument. Match the SHAPE, not the whitespace, and require the call —
+# a bare field name in a comment must not satisfy it.
+if grep -qE '"AdoptionCandidates":[[:space:]]+s\.findAdoptionCandidates\(r\)' internal/feature/admin/devices.go; then
+  ok "GetAdminDevices populates AdoptionCandidates (shape-matched: aligned key + call with the request)"
+else bad "GetAdminDevices must populate AdoptionCandidates in template context (key + s.findAdoptionCandidates(r))"; fi
 
 # --- E. i18n keys (RU + EN) ---
 echo
