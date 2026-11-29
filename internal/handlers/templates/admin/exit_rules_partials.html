@@ -1,0 +1,28 @@
+{{/*
+  exit_rules_partials.html — B529 (2026-11-29): the rule-row cells, in one place.
+
+  WHY: the admin rules page renders the same six cells (action / type / target / source /
+  preferred / created) in THREE tables — the per-device rules table, the grouped bulk-relay
+  table and the ungrouped tail. They were three verbatim copies, so a change to the preferred
+  badge or the "row is off" chip had to be made three times and could silently drift. A
+  template set is parsed as one namespace, so a {{define}} in this file is visible to every
+  page without being listed anywhere.
+
+  WHAT IT TAKES: the rule row itself. Every call site is inside a {{range ...}} over rules, so
+  `{{template "admin-rule-cells" .}}` passes exactly the row the cells read — no dict helper,
+  no new funcmap entry, and not one byte of markup changes.
+*/}}
+{{define "admin-rule-cells"}}<td class="col-action">{{if eq .Action "accept"}}<span class="tag tag-success">✅</span>{{else}}<span class="tag tag-danger">🚫</span>{{end}}</td>
+<td><span class="tag">{{.TargetType}}</span></td>
+<td class="col-target"><code>{{.TargetValue}}</code>{{if not .Enabled}} <span class="tag tag-warning" title="{{t "exit_rules.row_off"}}">{{t "exit_rules.row_off"}}</span>{{end}}</td>
+<td>{{if .SourceLabel}}<span class="tag tag-info" title="{{t "exit_rules_admin.auto_managed"}}"><i class="fa-solid fa-arrows-rotate"></i> {{.SourceLabel}}</span>{{if .SourceCDN}} <span class="tag">{{tf "exit_rules.group_cdn" .SourceCDN}}</span>{{end}}{{end}}</td>
+<td class="col-preferred">
+  {{if not .Applicable}}
+    <span class="tag tag-danger" title="{{tf "exit_rules_admin.preferred_mismatch_title" .PreferredHost}}"><i class="fa-solid fa-triangle-exclamation"></i> {{.PreferredHost}}</span>
+  {{else if .ApprovedInHeadscale}}
+    <span class="tag tag-success" title="{{tf "exit_rules_admin.approved_in_headscale_title" .ExitNode}}"><i class="fa-solid fa-check"></i></span>
+  {{else}}
+    <span class="tag tag-warning" title="{{tf "exit_rules_admin.pending_in_headscale_title" .ExitNode .TargetValue}}"><i class="fa-solid fa-clock"></i></span>
+  {{end}}
+</td>
+<td class="mono" style="font-size:11px">{{.CreatedAt}}</td>{{end}}

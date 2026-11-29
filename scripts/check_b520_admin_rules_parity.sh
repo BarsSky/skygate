@@ -61,7 +61,10 @@ DBF=internal/db/device_rules.go
 # so this row reads the PACKAGE surface instead of one file.
 . scripts/lib/gosurface.sh
 gosurface ROUTES cmd/skygate/*.go || { echo "B520: cannot read the cmd/skygate surface" >&2; exit 2; }
-TPL=internal/handlers/templates/admin/exit_rules.html
+# B529: the admin row cells live in the page's partial now; the contract is about what the
+# PAGE renders, so it reads the page SURFACE (body + partials). Assertions unchanged.
+gosurface TPL internal/handlers/templates/admin/exit_rules.html \
+               internal/handlers/templates/admin/exit_rules_partials.html
 CAT=internal/i18n/catalog_exit_rules.go
 TEST=internal/feature/exit_rules/admin_toggle_b520_test.go
 RENDER=internal/handlers/exit_rules_admin_toggle_render_b520_test.go
