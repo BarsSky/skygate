@@ -1,0 +1,35 @@
+{{/*
+  exit_rules_partials.html — B529 step 2 (2026-11-29): the user rules page's preferred badge.
+
+  WHY: the rule row's preferred cell was FIVE copies, and they had diverged in a way that
+  mattered. Two of them — the ungrouped tail and the grouped fan-out table — had no
+  `served_by_owner` branch at all, so a rule the ASSIGNMENT TABLE serves (B439: the traffic flows,
+  only the relay differs from the one the rule names) was painted red as "wrong" in exactly the
+  tables an operator is most likely to scan. The other three had the branch.
+
+  WHAT IT TAKES (this is why the funcmap gained `dict`): the rule row, the page root, whether the
+  table KNOWS the relay (the target-row table spans devices, so it cannot name one), and the two
+  optional strings it then uses. `{{template}}` passes one value, and a template has no literal
+  constructor — so without `dict` a multi-argument partial could not exist, which is exactly how
+  the copies came to be.
+
+  WHAT IS DELIBERATELY PRESERVED: the tooltip wording. Where the table knows the relay the long
+  catalogue keys are used (with the relay and the target as arguments); where it does not, the
+  `_short` keys are — that is the pre-existing behaviour of the target-row table, not a new rule.
+*/}}
+{{define "rule-preferred-cell"}}<td class="col-preferred">
+  {{$status := index .Self.StatusByRuleID .Row.ID}}
+  {{if eq $status "approved"}}
+    <span class="tag tag-success" title="{{if .HasRelay}}{{tf "exit_rules.approved_in_headscale_title" .ExitNode}}{{else}}{{t "exit_rules.approved_in_headscale_title_short"}}{{end}}"><i class="fa-solid fa-check"></i></span>
+  {{else if eq $status "auto_pending"}}
+    <span class="tag tag-info" title="{{t "exit_rules.auto_pending_title"}}"><i class="fa-solid fa-arrows-rotate"></i> auto</span>
+  {{else if eq $status "pending"}}
+    <span class="tag tag-warning" title="{{if .HasRelay}}{{tf "exit_rules.pending_in_headscale_title" .ExitNode .Row.TargetValue}}{{else}}{{t "exit_rules.pending_in_headscale_title_short"}}{{end}}"><i class="fa-solid fa-clock"></i></span>
+  {{else if eq $status "served_by_owner"}}
+    <span class="tag tag-info" title="{{tf "exit_rules.served_by_owner_title" (index .Self.ServedByRuleID .Row.ID)}}"><i class="fa-solid fa-right-left"></i> {{tf "exit_rules.served_by_owner" (index .Self.ServedByRuleID .Row.ID)}}</span>
+  {{else if eq $status "wrong"}}
+    <span class="tag tag-danger" title="{{if .Pref}}{{tf "exit_rules.preferred_mismatch_title" .Pref}}{{else}}{{t "exit_rules.preferred_mismatch_title_short"}}{{end}}"><i class="fa-solid fa-triangle-exclamation"></i>{{if .Pref}} {{.Pref}}{{end}}</span>
+  {{else}}
+    <span class="tag" title="{{t "exit_rules.preferred_none_title"}}"><i class="fa-solid fa-question"></i></span>
+  {{end}}
+</td>{{end}}

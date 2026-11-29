@@ -17,6 +17,7 @@ package handlers
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"html/template"
 	"io/fs"
 	"strings"
@@ -59,13 +60,39 @@ func loadExitRulesBody(t *testing.T, file string) *template.Template {
 		},
 		"usageLevel": func(used, max int) string { return "ok" },
 		"divceil":    func(a, b int) int { return (a + b - 1) / b },
+		// B529: the production funcmap gained `dict` so a partial can take more than one
+		// value; the harness mirrors it, otherwise a page that calls such a partial fails
+		// with "function \"dict\" not defined" IN TESTS ONLY.
+		"dict": func(kv ...any) (map[string]any, error) {
+			if len(kv)%2 != 0 {
+				return nil, fmt.Errorf("dict: odd number of arguments")
+			}
+			m := make(map[string]any, len(kv)/2)
+			for i := 0; i < len(kv); i += 2 {
+				k, ok := kv[i].(string)
+				if !ok {
+					return nil, fmt.Errorf("dict: key is not a string")
+				}
+				m[k] = kv[i+1]
+			}
+			return m, nil
+		},
 	})
 	if _, err := tpl.Parse(read("templates/rules_pager.html")); err != nil {
 		t.Fatalf("parse templates/rules_pager.html: %v", err)
 	}
 	// Every *_partials.html under templates/ is part of the set, exactly as production parses
 	// it. A new partial needs NO test change: this glob covers it.
-	partials, err := fs.Glob(templatesFS, "templates/*/*_partials.html")
+	// B529: BOTH levels — the admin page's partials live under templates/admin/, the user
+	// page's under templates/. One glob per level, no per-partial line anywhere.
+	partials, err := fs.Glob(templatesFS, "templates/*_partials.html")
+	if err == nil {
+		inner, ierr := fs.Glob(templatesFS, "templates/*/*_partials.html")
+		if ierr != nil {
+			t.Fatalf("glob partials: %v", ierr)
+		}
+		partials = append(partials, inner...)
+	}
 	if err != nil {
 		t.Fatalf("glob partials: %v", err)
 	}

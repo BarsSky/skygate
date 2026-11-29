@@ -35,7 +35,9 @@
 202	25	internal/feature/my/devices_renew.go	PostMyDeviceRenew
 268	41	internal/feature/my/keys.go	GetMyKeys
 136	61	internal/handlers/handlers.go	pageTitle
-226	28	internal/handlers/templates.go	LoadTemplates
+# v1.5.288 (B529 step 2, forced by this ratchet): the ~180-line funcmap moved out of
+# LoadTemplates into templateFuncMap (181/17 — under both thresholds, so no row needed).
+59	12	internal/handlers/templates.go	LoadTemplates
 265	17	internal/migrate/plan.go	Plan
 700	74	internal/nodeownership/nodeownership.go	Backfill
 287	73	internal/prefixowner/prefixowner.go	AssignWithReservationsAndWeights

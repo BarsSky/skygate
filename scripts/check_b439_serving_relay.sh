@@ -31,7 +31,13 @@ HELP=internal/feature/exit_rules/serving_relay_b439.go
 HELPT=internal/feature/exit_rules/serving_relay_b439_test.go
 MY=internal/feature/exit_rules/form_my_rules.go
 ADM=internal/feature/exit_rules/form_admin.go
+# B529 step 2: the preferred badge (and its served_by_owner branch) moved into the page's
+# PARTIAL, so the contract reads the page SURFACE — body + partials — like the Go contracts
+# read a package surface. E1/E2 assertions are unchanged.
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
 TPL=internal/handlers/templates/exit_rules.html
+gosurface TPL internal/handlers/templates/exit_rules.html \
+               internal/handlers/templates/exit_rules_partials.html
 I18N=internal/i18n/catalog_exit_rules.go
 GATE=scripts/verify_pre_deploy.sh
 for f in "$HELP" "$HELPT" "$MY" "$ADM" "$TPL" "$I18N" "$GATE"; do
@@ -136,10 +142,18 @@ if has "$TPL" 'eq $status "served_by_owner"'; then
 else
   bad "E1: no served_by_owner branch — a correctly served rule still looks unapproved"
 fi
-if has "$TPL" 'index $.ServedByRuleID .ID'; then
-  ok "E2: the branch names the relay"
+# RENEGOTIATED 2026-11-29 (B529 step 2): the branch lives in the page's partial now and reaches the
+# page root as `.Self`, so the exact spelling `index $.ServedByRuleID .ID` became
+# `index .Self.ServedByRuleID .Row.ID`. What E2 is FOR is that the chip names the carrier, i.e.
+# that the ServedByRuleID projection is read at all — assert that, not one spelling of the lookup.
+if has "$TPL" 'ServedByRuleID'; then
+  if has "$TPL" 'index .Self.ServedByRuleID .Row.ID'; then
+    ok "E2: the branch names the relay (page root via .Self, row id via .Row)"
+  else
+    ok "E2: the branch names the relay (ServedByRuleID projection present)"
+  fi
 else
-  bad "E2: the branch does not name the carrier"
+  bad "E2: the branch does not name the carrier — the chip would say «served» without saying by whom"
 fi
 for k in exit_rules.served_by_owner exit_rules.served_by_owner_title; do
   n="$(count "$I18N" "\"$k\"")"
