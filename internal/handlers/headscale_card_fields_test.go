@@ -192,8 +192,7 @@ func TestB539_HeadscaleCardReadsOnlyViewFields(t *testing.T) {
 // reads a page-data key (the live defect, verbatim) must be reported, and a `$.` reference must NOT
 // be. A check that matches nothing passes forever.
 func TestB539_DetectorSeesAPlantedViolation(t *testing.T) {
-	planted := `{{with .Service}}<p>{{.StateKey}}</p>{{if .PostRestartText}}x{{end}}{{$.FlashSuccess}}{{end}}`[:0]
-	planted = "{{with .Service}}{{.StateKey}}{{if .PostRestartText}}x{{end}}{{$.FlashSuccess}}{{end}}"
+	planted := "{{with .Service}}{{.StateKey}}{{if .PostRestartText}}x{{end}}{{$.FlashSuccess}}{{end}}"
 	block, ok := b539WithBlock(planted)
 	if !ok {
 		t.Fatal("B539: the planted card was not extracted")
