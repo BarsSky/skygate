@@ -115,6 +115,8 @@
   </div>
   {{end}}
 
+  {{/* B539: `.PostRestartText` lives on the VIEW (this block's `.` is the service view), not
+       on the page data — the page-data spelling crashed the whole page on 2026-11-29. */}}
   {{if .PostRestartText}}
   <div style="margin-top:8px;font-size:12px">
     <i class="fa-solid fa-shield-heart"></i> {{t "headscale_service.post_restart"}}: {{.PostRestartText}}
