@@ -68,7 +68,8 @@ done
 
 DISC=internal/cluster/discovery.go
 DTEST=internal/cluster/discovery_b359_test.go
-ADMIN=internal/feature/admin/cluster.go
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
+gosurface_cluster ADMIN
 ATEST=internal/feature/admin/cluster_reason_b359_test.go
 TPL=internal/handlers/templates/admin/cluster.html
 CAT=internal/i18n/catalog_admin.go

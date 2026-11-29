@@ -126,16 +126,17 @@ grep_q 'mux\.Handle\("POST /admin/cluster/invite/revoke"' "$SKY_MAIN" \
     || check "route POST /admin/cluster/invite/revoke" fail
 
 # 6. 4 POST handlers
-grep_q 'func \(s \*Service\) PostAdminClusterNodeAdd\(' "internal/feature/admin/cluster.go" \
+gosurface_cluster CLUSTER_GO
+grep_q 'func \(s \*Service\) PostAdminClusterNodeAdd\(' "$CLUSTER_GO" \
     && check "PostAdminClusterNodeAdd handler" ok \
     || check "PostAdminClusterNodeAdd handler" fail
-grep_q 'func \(s \*Service\) PostAdminClusterNodeRemove\(' "internal/feature/admin/cluster.go" \
+grep_q 'func \(s \*Service\) PostAdminClusterNodeRemove\(' "$CLUSTER_GO" \
     && check "PostAdminClusterNodeRemove handler" ok \
     || check "PostAdminClusterNodeRemove handler" fail
-grep_q 'func \(s \*Service\) PostAdminClusterInviteGenerate\(' "internal/feature/admin/cluster.go" \
+grep_q 'func \(s \*Service\) PostAdminClusterInviteGenerate\(' "$CLUSTER_GO" \
     && check "PostAdminClusterInviteGenerate handler" ok \
     || check "PostAdminClusterInviteGenerate handler" fail
-grep_q 'func \(s \*Service\) PostAdminClusterInviteRevoke\(' "internal/feature/admin/cluster.go" \
+grep_q 'func \(s \*Service\) PostAdminClusterInviteRevoke\(' "$CLUSTER_GO" \
     && check "PostAdminClusterInviteRevoke handler" ok \
     || check "PostAdminClusterInviteRevoke handler" fail
 

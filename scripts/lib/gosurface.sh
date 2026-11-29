@@ -203,3 +203,24 @@ gosurface_reconciler() {
     "$_gr_root/internal/feature/exit_rules/reconciler_run.go" \
     "$_gr_root/internal/feature/exit_rules/reconciler_apply.go"
 }
+
+# gosurface_cluster VAR — the /admin/cluster handler SURFACE.
+#
+# B532 step 3 (2026-11-29) split internal/feature/admin/cluster.go (1 618 lines — the last Go
+# file on the register) into six SECTION files: the page and its collector, the SQL reads, the
+# pure rule/parse helpers, the node-lifecycle handlers, the rolling-upgrade + discover actions
+# and the invite pair. The list is EXPLICIT and not `cluster*.go`, because the package also
+# carries cluster_onboard_b342.go: B342 asserts properties of THAT file and of the panel's
+# admission path separately, and a glob would blur the two. Resolved from the SCRIPT location,
+# so a check that has not cd'ed to the repo root yet can still read the surface.
+gosurface_cluster() {
+  local _gc_root
+  _gc_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+  gosurface "$1" \
+    "$_gc_root/internal/feature/admin/cluster_page.go" \
+    "$_gc_root/internal/feature/admin/cluster_queries.go" \
+    "$_gc_root/internal/feature/admin/cluster_helpers.go" \
+    "$_gc_root/internal/feature/admin/cluster_nodes.go" \
+    "$_gc_root/internal/feature/admin/cluster_upgrade.go" \
+    "$_gc_root/internal/feature/admin/cluster_invite.go"
+}

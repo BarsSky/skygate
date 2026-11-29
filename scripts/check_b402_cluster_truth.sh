@@ -52,7 +52,8 @@ trap 'rm -rf "$SKY_TMP"' EXIT
 
 JOIN=internal/cluster/join.go
 DAEMON=cmd/skygate/cluster.go
-CL=internal/feature/admin/cluster.go
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/gosurface.sh"
+gosurface_cluster CL
 TPL=internal/handlers/templates/admin/cluster.html
 # B528 step 7 (v1.5.278): the cluster routes live in routes_admin_cluster.go now, so
 # this row reads the PACKAGE surface instead of one file.
