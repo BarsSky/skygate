@@ -98,15 +98,44 @@ type ServiceFacts struct {
 	APIError      string
 	ServerVersion string
 
-	ControlURL  string
-	ControlHost string
+	// B541 — TWO ADDRESSES, and the page must not confuse them.
+	//
+	// APIURL is what the PANEL dials to reach the API: `HEADSCALE_URL`
+	// (`http://headscale:50444` in compose, `http://127.0.0.1:50444` on a native
+	// install). It is a PRIVATE pipe by design and says nothing about clients.
+	//
+	// ControlURL is what CLIENTS dial: `SKYGATE_CONTROL_URL` (the value installs
+	// write into headscale's own `server_url`), else `HEADSCALE_SERVER_URL`, else
+	// `SKYGATE_TS_LOGIN_SERVER`, else the `server_url` line of headscale's config
+	// file when it is readable. ClientSource names which of those answered.
+	//
+	// WHY (the operator's 2026-11-29 screenshot): the card compared the API
+	// address with the host's own addresses and announced «Клиенты tailnet не
+	// могут достучаться до headscale» about `http://127.0.0.1:50444` — an address
+	// no client ever dials. `localAddrs()` skips loopback interfaces BY DESIGN, so
+	// on every native install (panel and headscale on one host, talking over
+	// loopback) the verdict could only ever be red. A check that measures the
+	// wrong pipe is a false alarm with a measurement's authority.
+	APIURL       string
+	ControlURL   string
+	ControlHost  string
+	ClientSource string // "control_url_env" | "headscale_server_url_env" | "login_server_env" | "headscale_config" | "none"
 
 	ResolvedIPs []string
 	LocalIPs    []string
 	// NameMismatch is true when the control name resolves to addresses this
-	// host does not own. Only evaluated for a LOCAL headscale: an external
-	// control plane legitimately lives at another address.
+	// host does not own. Only evaluated for a LOCAL headscale with a KNOWN
+	// client-facing name: an external control plane legitimately lives at
+	// another address, and an unknown client name is "not measured", not "wrong".
 	NameMismatch bool
+	// LoopbackOnly is true when the client-facing name resolves ONLY to loopback
+	// addresses. That is a genuine defect for clients (a remote device cannot dial
+	// the server's 127.0.0.1), and it is a DIFFERENT one from NameMismatch: the
+	// name points at this host, just at an interface no other machine can reach.
+	LoopbackOnly bool
+	// ClientUnmeasured is true when no client-facing name could be established.
+	// The page then says so instead of making a claim about clients.
+	ClientUnmeasured bool
 
 	PolicyStatus string // the B272 PolicyAuditStatus, when it was measured
 	PolicyPath   string
@@ -328,6 +357,11 @@ func NormalizeAddrs(in []string) []string {
 // LOCAL headscale whose control name resolves to addresses this host does not
 // own. A name that does not resolve at all is a different failure (ResolvedIPs is
 // empty) and is reported separately.
+//
+// B541: the `local` set must be passed through OwnedAddrs (which adds loopback),
+// because `localAddrs()` deliberately SKIPS loopback interfaces — without it a
+// name resolving to 127.0.0.1 could never be recognised as this host, which is
+// how the panel came to announce a false "clients cannot reach headscale".
 func ControlNamePointsElsewhere(resolved, local []string) bool {
 	if len(resolved) == 0 || len(local) == 0 {
 		return false
@@ -344,6 +378,105 @@ func ControlNamePointsElsewhere(resolved, local []string) bool {
 	return true
 }
 
+// LoopbackAddrs are the addresses that mean "this host, but no other machine can
+// dial it". Used for two different questions and never as a display list.
+var LoopbackAddrs = []string{"127.0.0.1", "::1"}
+
+// OwnedAddrs is the set the ownership question is asked against: the host's
+// interfaces PLUS loopback. `localAddrs()` filters loopback on purpose (it is the
+// list the page shows as "адреса этого хоста", where loopback is noise), but
+// 127.0.0.1 IS this host — asking "does this name point here?" without it makes
+// every loopback-resolving name look foreign (B541).
+func OwnedAddrs(local []string) []string {
+	out := append([]string{}, local...)
+	out = append(out, LoopbackAddrs...)
+	return NormalizeAddrs(out)
+}
+
+// AllLoopback reports whether every address in the set is loopback.
+func AllLoopback(addrs []string) bool {
+	norm := NormalizeAddrs(addrs)
+	if len(norm) == 0 {
+		return false
+	}
+	for _, a := range norm {
+		ip := net.ParseIP(a)
+		if ip == nil || !ip.IsLoopback() {
+			return false
+		}
+	}
+	return true
+}
+
+// ClientControlURL resolves WHAT CLIENTS DIAL, and names the source that answered.
+//
+// Order (each source is a real install layout, not a guess):
+//  1. SKYGATE_CONTROL_URL — the value `deploy/headscale-config.yaml.tmpl` writes
+//     into headscale's own `server_url`, i.e. the authoritative client-facing URL
+//     of this project's installs;
+//  2. HEADSCALE_SERVER_URL — the same URL under headscale's own env name;
+//  3. SKYGATE_TS_LOGIN_SERVER — what tailscale clients are pointed at;
+//  4. `server_url:` read from headscale's config file (native installs; in a
+//     container the file belongs to the headscale container and is not readable,
+//     which is a SKIP, not an error).
+//
+// It deliberately NEVER falls back to the API URL: that is the panel's private
+// pipe, and treating it as the client name is the defect this block fixes.
+func ClientControlURL(p ServiceProbe) (rawURL, source string) {
+	for _, c := range []struct{ env, source string }{
+		{"SKYGATE_CONTROL_URL", "control_url_env"},
+		{"HEADSCALE_SERVER_URL", "headscale_server_url_env"},
+		{"SKYGATE_TS_LOGIN_SERVER", "login_server_env"},
+	} {
+		if v := strings.TrimSpace(p.getenv(c.env)); v != "" {
+			return v, c.source
+		}
+	}
+	for _, path := range headscaleConfigCandidates(p) {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		if v := parseHeadscaleServerURL(string(b)); v != "" {
+			return v, "headscale_config"
+		}
+	}
+	return "", "none"
+}
+
+// headscaleConfigCandidates is the same list the policy discovery uses, so a host
+// that can be audited for its policy can also be asked for its server_url.
+func headscaleConfigCandidates(p ServiceProbe) []string {
+	return []string{
+		strings.TrimSpace(p.getenv("SKYGATE_HEADSCALE_CONFIG")),
+		"/etc/headscale/config.yaml",
+		"/etc/headscale/config.yml",
+		"/var/lib/headscale/config.yaml",
+		"/opt/headscale/config.yaml",
+	}
+}
+
+// parseHeadscaleServerURL extracts the TOP-LEVEL `server_url:` scalar from a
+// headscale config. Deliberately dependency-free (no YAML library) and
+// deliberately top-level only: a nested `server_url` (OIDC providers carry one)
+// is not the control plane's own address.
+func parseHeadscaleServerURL(cfg string) string {
+	for _, raw := range strings.Split(cfg, "\n") {
+		line := strings.TrimRight(raw, " \t\r")
+		if line == "" || strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+			continue // nested — not the top-level key
+		}
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "#") || !strings.HasPrefix(trimmed, "server_url:") {
+			continue
+		}
+		if v := yamlScalar(strings.TrimSpace(strings.TrimPrefix(trimmed, "server_url:"))); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 // DeriveServiceRemediations is the "what to do about it" half: the same measured
 // facts turned into named problems with commands. Pure, so the page and the
 // contract test agree on what a state means.
@@ -354,14 +487,15 @@ func DeriveServiceRemediations(f ServiceFacts) []Remediation {
 	}
 	unit := orDefault(f.Unit, "headscale")
 	host := orDefault(f.ControlHost, "<control-host>")
-	controlURL := orDefault(f.ControlURL, "http://127.0.0.1:8080")
+	// B541: the curl target is the API the PANEL dials, not the client-facing name.
+	apiURL := orDefault(f.APIURL, "http://127.0.0.1:8080")
 
 	switch f.State {
 	case ServiceAbsent:
 		add("external_or_absent",
 			"# headscale is not managed by this host.",
 			"# If it runs elsewhere, check it there — the panel can only report the API:",
-			"curl -fsS "+controlURL+"/health")
+			"curl -fsS "+apiURL+"/health")
 		return out
 	case ServiceUnknown:
 		add("manager_missing",
@@ -377,16 +511,43 @@ func DeriveServiceRemediations(f ServiceFacts) []Remediation {
 			"journalctl -u "+unit+" -b --no-pager | grep -iE 'error|fatal|panic' | tail -20")
 	}
 
-	if !f.APIOK {
+	// B541: the CLIENT-side findings are reported whether or not the panel's own
+	// API answers. Before this, `dns_mismatch` lived inside `if !f.APIOK`, so a page
+	// that shouted «клиенты не достучатся» offered no way to fix it exactly when
+	// the API was fine (the operator's 2026-11-29 screenshot).
+	switch {
+	case f.NameMismatch:
+		// THE incident: the service is fine, the name is wrong.
+		add("dns_mismatch",
+			"# the client control name resolves to an address this host does not own",
+			"dig +short "+host,
+			"# this host owns: "+strings.Join(NormalizeAddrs(f.LocalIPs), " "),
+			"# point the A/AAAA record of "+host+" at one of them, then:",
+			"getent hosts "+host)
+	case f.LoopbackOnly:
+		add("client_loopback",
+			"# "+host+" resolves ONLY to loopback — no other machine can dial this headscale",
+			"dig +short "+host,
+			"# set the public name clients must dial (SKYGATE_CONTROL_URL feeds headscale's server_url):",
+			"grep -nE '^\\s*server_url:' /etc/headscale/config.yaml")
+	case f.ClientUnmeasured:
+		add("client_unmeasured",
+			"# the panel does not know which name CLIENTS dial, so it measured only its own API",
+			"# tell it with one of these (the first is what installs write into headscale's server_url):",
+			"grep -nE '^\\s*server_url:' /etc/headscale/config.yaml",
+			"# then set SKYGATE_CONTROL_URL=<that url> in .env and restart skygate")
+	}
+
+	// B541: the API's own failure is reported only when it is the ONLY problem. A name problem
+	// (mismatch / loopback-only) is fixed by DNS, and offering «API unreachable» beside it is the
+	// pre-B533 misdiagnosis this block exists to end — two different fixes, one of them wrong.
+	if !f.APIOK && !f.NameMismatch && !f.LoopbackOnly {
 		switch {
-		case f.NameMismatch:
-			// THE incident: the service is fine, the name is wrong.
-			add("dns_mismatch",
-				"# the control name resolves to an address this host does not own",
-				"dig +short "+host,
-				"# this host owns: "+strings.Join(NormalizeAddrs(f.LocalIPs), " "),
-				"# point the A/AAAA record of "+host+" at one of them, then:",
-				"getent hosts "+host)
+		case f.ClientUnmeasured:
+			add("api_unreachable",
+				"# the panel's own API address does not answer; the client-facing name is not configured, so nothing more can be compared",
+				"curl -fsS "+apiURL+"/health",
+				"ss -ltnp | grep -E ':(50443|50444|8080|443)\\b'")
 		case len(f.ResolvedIPs) == 0:
 			add("dns_unresolved",
 				"# the control name does not resolve at all",
@@ -396,7 +557,7 @@ func DeriveServiceRemediations(f ServiceFacts) []Remediation {
 			add("api_unreachable",
 				"# the name resolves to this host and the API still does not answer",
 				"ss -ltnp | grep -E ':(8080|50443|443)\\b'",
-				"curl -fsS "+controlURL+"/health",
+				"curl -fsS "+apiURL+"/health",
 				"journalctl -u "+unit+" -n 50 --no-pager")
 		}
 	}
@@ -423,6 +584,18 @@ type ServiceProbe struct {
 	LocalAddrs func() []string
 	// LookPath; nil = exec.LookPath.
 	LookPath func(string) (string, error)
+	// Getenv reads a configuration value (B541); nil = os.Getenv. A hook so the
+	// source order of the client-facing URL can be tested without touching the
+	// process environment.
+	Getenv func(string) string
+}
+
+// getenv is the nil-safe accessor for the Getenv hook.
+func (p ServiceProbe) getenv(key string) string {
+	if p.Getenv != nil {
+		return p.Getenv(key)
+	}
+	return os.Getenv(key)
 }
 
 func (p ServiceProbe) run(ctx context.Context, name string, args ...string) (string, error) {
@@ -537,16 +710,11 @@ func (c *Client) CollectServiceFacts(ctx context.Context, probe ServiceProbe) Se
 	case c.http == nil:
 		// A client with no transport cannot ask anything. Say so instead of
 		// dereferencing it: this collector must never take the page down.
-		f.ControlURL = c.BaseURL
-		if u, err := url.Parse(c.BaseURL); err == nil {
-			f.ControlHost = u.Hostname()
-		}
+		// B541: this is the PANEL's address, NOT the client-facing one.
+		f.APIURL = c.BaseURL
 		f.CollectNotes = append(f.CollectNotes, "the headscale client has no HTTP transport configured, so the API was not probed")
 	default:
-		f.ControlURL = c.BaseURL
-		if u, err := url.Parse(c.BaseURL); err == nil {
-			f.ControlHost = u.Hostname()
-		}
+		f.APIURL = c.BaseURL
 		apiCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 		defer cancel()
 		if err := c.PingContext(apiCtx); err != nil {
@@ -564,8 +732,28 @@ func (c *Client) CollectServiceFacts(ctx context.Context, probe ServiceProbe) Se
 	// (c) the state, now that the API has spoken.
 	f.State = ClassifyServiceState(f.Manager, activeState, subState, f.APIOK)
 
-	// (d) the name — only meaningful for a LOCAL headscale.
+	// (d) the CLIENT-facing name — only meaningful for a LOCAL headscale, and only
+	// when the install actually tells us what clients dial (B541).
+	//
+	// The API address above is the panel's private pipe (`HEADSCALE_URL`: loopback
+	// on a native install, a compose service name in docker). It was used here
+	// until v1.5.291, which made the "name points elsewhere" verdict fire on every
+	// install whose panel talks to headscale privately — a false alarm about a
+	// pipe no client ever touches.
 	f.LocalIPs = probe.localAddrs()
+	f.ControlURL, f.ClientSource = ClientControlURL(probe)
+	f.ClientUnmeasured = f.ClientSource == "none"
+	switch {
+	case f.ClientUnmeasured:
+		f.CollectNotes = append(f.CollectNotes,
+			"no client-facing control URL is configured (SKYGATE_CONTROL_URL / HEADSCALE_SERVER_URL / SKYGATE_TS_LOGIN_SERVER, or server_url in headscale's config), so client reachability was NOT measured")
+	default:
+		if u, err := url.Parse(f.ControlURL); err == nil {
+			f.ControlHost = u.Hostname()
+		} else {
+			f.CollectNotes = append(f.CollectNotes, fmt.Sprintf("parse client control URL %q: %v", f.ControlURL, err))
+		}
+	}
 	if f.ControlHost != "" {
 		if addrs, err := probe.lookupHost(ctx, f.ControlHost); err != nil {
 			f.CollectNotes = append(f.CollectNotes, fmt.Sprintf("resolve %s: %v", f.ControlHost, err))
@@ -573,8 +761,12 @@ func (c *Client) CollectServiceFacts(ctx context.Context, probe ServiceProbe) Se
 			f.ResolvedIPs = NormalizeAddrs(addrs)
 		}
 	}
-	if f.Manager != "" && f.Manager != "none" {
-		f.NameMismatch = ControlNamePointsElsewhere(f.ResolvedIPs, f.LocalIPs)
+	if !f.ClientUnmeasured && f.Manager != "" && f.Manager != "none" {
+		// 127.0.0.1 belongs to this host; ask the ownership question with it.
+		f.NameMismatch = ControlNamePointsElsewhere(f.ResolvedIPs, OwnedAddrs(f.LocalIPs))
+		// The name points AT us, but only at an interface no other machine can
+		// reach — a real defect with its own sentence.
+		f.LoopbackOnly = !f.NameMismatch && AllLoopback(f.ResolvedIPs)
 	}
 
 	// (e) the unit's own words (B535). Read for EVERY manager and every state, not

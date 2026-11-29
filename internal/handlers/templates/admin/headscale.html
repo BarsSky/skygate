@@ -82,8 +82,21 @@
       </div>
     </div>
     <div>
-      <div style="color:var(--text-muted);font-size:12px">{{t "headscale_service.fact_control_url"}}</div>
-      <div style="font-weight:600;overflow-wrap:break-word"><code>{{.Facts.ControlURL}}</code></div>
+      {{/* B541 — WHAT THE PANEL DIALS vs WHAT CLIENTS DIAL. One labeled row each, because the
+           v1.5.291 page showed the panel's private pipe (`HEADSCALE_URL`, loopback on a native
+           install) under «Адрес управления» and then claimed clients could not reach headscale
+           through an address no client ever dials. */}}
+      <div style="color:var(--text-muted);font-size:12px">{{t "headscale_service.fact_api_url"}}</div>
+      <div style="font-weight:600;overflow-wrap:break-word"><code>{{.Facts.APIURL}}</code></div>
+      <div style="color:var(--text-muted);font-size:11px;margin-top:2px">{{t "headscale_service.fact_api_url_help"}}</div>
+      <div style="color:var(--text-muted);font-size:12px;margin-top:8px">{{t "headscale_service.fact_control_url"}}</div>
+      {{if .Facts.ControlURL}}
+      <div style="font-weight:600;overflow-wrap:break-word"><code>{{.Facts.ControlURL}}</code>
+        {{if .Facts.ClientSource}}<span class="tag" style="font-size:10px" title="{{t "headscale_service.fact_client_source_help"}}">{{t (printf "headscale_service.fact_client_source_%s" .Facts.ClientSource)}}</span>{{end}}
+      </div>
+      {{else}}
+      <div style="color:var(--warning)">{{t "headscale_service.client_unmeasured_short"}}</div>
+      {{end}}
       <div style="color:var(--text-muted);font-size:11px;margin-top:4px">
         {{t "headscale_service.fact_resolved"}}: {{if .Facts.ResolvedIPs}}{{range .Facts.ResolvedIPs}}<code>{{.}}</code> {{end}}{{else}}—{{end}}<br>
         {{t "headscale_service.fact_local"}}: {{if .Facts.LocalIPs}}{{range .Facts.LocalIPs}}<code>{{.}}</code> {{end}}{{else}}—{{end}}
@@ -94,6 +107,22 @@
   {{if .Facts.NameMismatch}}
   <div class="alert alert-danger" style="margin-top:12px">
     <i class="fa-solid fa-triangle-exclamation"></i> {{t "headscale_service.name_mismatch"}}
+  </div>
+  {{end}}
+
+  {{/* A client name that resolves ONLY to loopback is a real defect (no other machine can dial
+       it) and a different one from a name pointing elsewhere — it gets its own sentence. */}}
+  {{if .Facts.LoopbackOnly}}
+  <div class="alert alert-danger" style="margin-top:12px">
+    <i class="fa-solid fa-triangle-exclamation"></i> {{t "headscale_service.loopback_control"}}
+  </div>
+  {{end}}
+
+  {{/* «Не смогли посмотреть» — это факт о ПРОВЕРКЕ, не о продукте: нейтральная строка вместо
+       красного приговора (B522/B541). */}}
+  {{if .Facts.ClientUnmeasured}}
+  <div class="alert alert-info" style="margin-top:12px">
+    <i class="fa-solid fa-circle-info"></i> {{th "headscale_service.client_unmeasured"}}
   </div>
   {{end}}
 

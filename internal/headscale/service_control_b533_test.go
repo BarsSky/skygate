@@ -222,6 +222,15 @@ func TestB533_CollectServiceFacts_SystemdActiveButNamePointsElsewhere(t *testing
 			return []string{"45.152.198.217"}, nil
 		},
 		LocalAddrs: func() []string { return []string{"45.185.185.140", "127.0.0.1"} },
+		// B541 RENEGOTIATED: the mismatch is only claimed when the install names its
+		// CLIENT-FACING control URL. The 2026-11-27 incident had that name in HEADSCALE_URL
+		// (the panel dialled the public name), which is source `control_url_env` here.
+		Getenv: func(k string) string {
+			if k == "SKYGATE_CONTROL_URL" {
+				return "https://head.example.com"
+			}
+			return ""
+		},
 	}
 	c := &Client{BaseURL: "https://head.example.com"}
 	f := c.CollectServiceFacts(context.Background(), probe)
