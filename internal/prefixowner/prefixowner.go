@@ -36,8 +36,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"skygate/internal/db"
 )
 
 // mostSpecificEnclosing returns the owner of the most specific prefix that STRICTLY
@@ -938,16 +936,12 @@ const forceRelaySettingKey = "prefix_owner_force_relay"
 // control, it also covers prefixes that appear later, and a manual per-prefix pin
 // still wins (that prefix was chosen deliberately, after the global switch).
 func ForceRelay(d *sql.DB) string {
-	v, err := db.GetGlobalSetting(d, forceRelaySettingKey, "")
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(v)
+	return forceRelayFrom(dbSettings{d: d})
 }
 
 // SetForceRelay stores (or clears, with an empty relay) the global override.
 func SetForceRelay(d *sql.DB, relay string) error {
-	return db.SetGlobalSetting(d, forceRelaySettingKey, strings.TrimSpace(relay))
+	return setForceRelayFrom(dbSettings{d: d}, relay)
 }
 
 // relayIsHealthy reports whether the relay may carry traffic right now.

@@ -51,7 +51,6 @@ import (
 	"strings"
 	"time"
 
-	"skygate/internal/db"
 	"skygate/internal/monitoring"
 )
 
@@ -654,17 +653,13 @@ func ProvenRelays(d *sql.DB) map[string]bool {
 	if d == nil {
 		return out
 	}
-	rows, err := d.Query(`SELECT key, COALESCE(value,'') FROM global_settings WHERE key LIKE $1`,
-		relayApplyStateKeyPrefix+"%")
+	// B530 step 2: the QUERY lives behind the settings door; the "<unix>|ok" rule is
+	// B309's evidence rule and stays here, next to the comment that explains it.
+	kv, err := dbSettings{d: d}.GetManyPrefix(relayApplyStateKeyPrefix)
 	if err != nil {
 		return out
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var key, value string
-		if rows.Scan(&key, &value) != nil {
-			continue
-		}
+	for key, value := range kv {
 		relay := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(key, relayApplyStateKeyPrefix)))
 		if relay == "" {
 			continue
@@ -729,15 +724,7 @@ type OverrideStatus struct {
 // `global_settings.updated_at`. `false` means "no override, or the row carries no
 // timestamp".
 func ForceRelaySetAt(d *sql.DB) (time.Time, bool) {
-	if d == nil {
-		return time.Time{}, false
-	}
-	var ts int64
-	if err := d.QueryRow(`SELECT COALESCE(updated_at,0) FROM global_settings WHERE key = $1`,
-		forceRelaySettingKey).Scan(&ts); err != nil || ts <= 0 {
-		return time.Time{}, false
-	}
-	return time.Unix(ts, 0).UTC(), true
+	return forceRelaySetAtFrom(dbSettings{d: d})
 }
 
 // WouldBeAssignmentsWithoutForce returns the assignment the engine would write if
@@ -761,14 +748,20 @@ func WouldBeAssignmentsWithoutForce(d *sql.DB, healthyRelays []string) ([]Assign
 
 // DescribeOverride is the read-only status the panel and the log render. It never
 // clears anything.
+//
+// B530 step 2: the override READS go through the settings door (a fake can script
+// them); the would-be projection still asks the database, because it is the assignment
+// engine's question, not a setting — that is the documented remainder in
+// scripts/check_b530_prefix_settings.sh.
 func DescribeOverride(d *sql.DB, healthyRelays []string, now time.Time) OverrideStatus {
-	st := OverrideStatus{Relay: ForceRelay(d), WouldBe: map[string]int{}}
+	settings := dbSettings{d: d}
+	st := OverrideStatus{Relay: forceRelayFrom(settings), WouldBe: map[string]int{}}
 	if st.Relay == "" {
 		return st
 	}
 	st.Active = true
 	st.Healthy = relayIsHealthy(st.Relay, healthyRelays)
-	if at, ok := ForceRelaySetAt(d); ok {
+	if at, ok := forceRelaySetAtFrom(settings); ok {
 		st.SetAt = at
 		st.Age = now.Sub(at)
 		if st.Age < 0 {
@@ -826,22 +819,20 @@ func DescribeOverrideLine(st OverrideStatus) string {
 // Returns whether it logged, so a test can assert the rate limit without reading
 // the process log.
 func warnWhileOverrideSuperseded(d *sql.DB, healthyRelays []string, now time.Time) bool {
+	settings := dbSettings{d: d}
 	// Cheap exits first: with no override (or one already reported inside the
 	// window) this must cost one SELECT, because it runs on every maintenance pass.
-	if ForceRelay(d) == "" {
+	if forceRelayFrom(settings) == "" {
 		return false
 	}
-	if last, err := db.GetGlobalSetting(d, overrideWarnedKey, ""); err == nil {
-		if lastAt, perr := strconv.ParseInt(strings.TrimSpace(last), 10, 64); perr == nil &&
-			now.Unix()-lastAt < int64(OverrideWarnWindow.Seconds()) {
-			return false
-		}
+	if overrideWarnedRecently(settings, now) {
+		return false
 	}
 	st := DescribeOverride(d, healthyRelays, now)
 	if !st.Superseded {
 		return false
 	}
-	if err := db.SetGlobalSetting(d, overrideWarnedKey, strconv.FormatInt(now.Unix(), 10)); err != nil {
+	if err := settings.Set(overrideWarnedKey, strconv.FormatInt(now.Unix(), 10)); err != nil {
 		log.Printf("prefix-owner: could not record the override warning time: %v", err)
 	}
 	log.Printf("prefix-owner: OPERATOR OVERRIDE STILL ACTIVE — %s. Every relay it replaces is healthy again, so the failover it was set for is over; skygate will NOT clear it by itself (a human's deliberate choice). Clear it from /admin/exit-nodes/prefix-owner-force to return each prefix to the relays above.",
