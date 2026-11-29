@@ -22,6 +22,13 @@ func b293Stub(t *testing.T, lookPathOK map[string]bool, run func(bin string, arg
 	t.Helper()
 	var calls []string
 	origLook, origRun, origArmed, origEuid := localLookPath, localRunner, routesHelperArmedFn, localEuid
+	// B538: the IPv6-uplink probe is a FIFTH seam, and it is the one that changes the argv these
+	// tests assert: ApplyRoutesLocally drops `::/0` when the host has no IPv6. Leaving it live
+	// made the verdict a fact about the MACHINE (a CI runner has no IPv6, a workstation may) —
+	// measured: green on Windows, red on ubuntu-24.04. Pin "IPv6 present" here; the absent
+	// case gets its own test below.
+	origUplink := uplinkProbeRunner
+	uplinkProbeRunner = func(string, ...string) (string, error) { return UplinkProbeMarker + "yes", nil }
 	localLookPath = func(file string) (string, error) {
 		if lookPathOK[file] {
 			return "/usr/bin/" + file, nil
@@ -46,6 +53,7 @@ func b293Stub(t *testing.T, lookPathOK map[string]bool, run func(bin string, arg
 	localEuid = func() int { return 1000 }
 	t.Cleanup(func() {
 		localLookPath, localRunner, routesHelperArmedFn, localEuid = origLook, origRun, origArmed, origEuid
+		uplinkProbeRunner = origUplink
 	})
 	return &calls
 }
@@ -79,6 +87,40 @@ func TestApplyRoutesLocally_DirectWins_B293(t *testing.T) {
 	}
 	if strings.Contains((*calls)[0], "sudo") {
 		t.Error("sudo must not be attempted when the direct rung works")
+	}
+}
+
+// b293NoIPv6 makes the uplink probe answer "no" for one test (B538).
+func b293NoIPv6(t *testing.T) {
+	t.Helper()
+	orig := uplinkProbeRunner
+	uplinkProbeRunner = func(string, ...string) (string, error) { return UplinkProbeMarker + "no", nil }
+	t.Cleanup(func() { uplinkProbeRunner = orig })
+}
+
+// TestApplyRoutesLocally_NoIPv6DropsTheV6BaseRoute_B538 is the half the live probe hid: a relay
+// without a global IPv6 address and without a v6 default route must advertise only 0.0.0.0/0 — the
+// live case was a phone whose whole IPv6 died inside the tunnel (Ip6OutNoRoutes 36 627).
+func TestApplyRoutesLocally_NoIPv6DropsTheV6BaseRoute_B538(t *testing.T) {
+	calls := b293Stub(t, map[string]bool{"tailscale": true, "sudo": true}, nil)
+	b293NoIPv6(t)
+	c := New("http://127.0.0.1:1", "stub")
+	tr, _, err := c.ApplyRoutesLocally([]string{"0.0.0.0/0", "::/0", "10.0.0.0/8"}, -1)
+	if err != nil {
+		t.Fatalf("direct rung must succeed: %v", err)
+	}
+	if tr.Name != "direct" {
+		t.Errorf("transport = %q, want direct", tr.Name)
+	}
+	if len(*calls) != 1 {
+		t.Fatalf("calls = %v, want exactly one tailscale set", *calls)
+	}
+	got := (*calls)[0]
+	if strings.Contains(got, "::/0") {
+		t.Fatalf("a relay with NO IPv6 uplink must not advertise ::/0, got: %s", got)
+	}
+	if !strings.Contains(got, "--advertise-routes=0.0.0.0/0,10.0.0.0/8 ") {
+		t.Fatalf("the v4 base route and the rule must survive, got: %s", got)
 	}
 }
 
