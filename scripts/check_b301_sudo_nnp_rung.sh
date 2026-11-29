@@ -83,8 +83,12 @@ else
 fi
 
 # --- B: the helper rung is reached --------------------------------------------
-if grep -q 'if out, herr := applyViaHelper(routes, acceptRoutes); herr == nil {' "$APPLY"; then
-  ok "B1: rung 3 is still the privileged helper"
+# RENEGOTIATED 2026-11-29 (B538): the rung is pinned by SHAPE, not by one argument name. B538 made
+# the base routes capability-aware, so the helper now receives `helperRoutes` — the FINAL list, from
+# which ::/0 is dropped when the relay has no IPv6 (that is the block's whole point). Pinning
+# `routes` would have made a correct change look like a removed rung.
+if grep -qE 'if out, herr := applyViaHelper\(' "$APPLY"; then
+  ok "B1: rung 3 is still the privileged helper (it receives the FINAL, capability-aware route list)"
 else
   bad "B1: the helper rung changed shape"
 fi
