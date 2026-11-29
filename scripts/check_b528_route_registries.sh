@@ -12,7 +12,7 @@
 #
 # Steps so far: 1 — /admin/headscale (7); 2 — /admin/update (11) and /admin/exit-nodes (21);
 # 3 — /admin/users (23) together with the per-user control plane (2) and the subnet-routing
-# landing page (1) it links to, 26 registrations in one file; 4 — /admin/derp (19) in two
+# landing page (1) it links to, 26 registrations in one file; 4 — /admin/derp (20) in two
 # runs of routes.go, because a family is a SET of routes, not always a contiguous block;
 # 5 — /my/exit-rules (15), which needed FOUR parameters instead of the usual three:
 # (mux, authMW, apiMW, exitRulesSvc), because the JSON API is rate-limited and the
@@ -134,7 +134,11 @@ check_family cmd/skygate/routes_admin_users.go "/admin/control-planes" 2
 check_family cmd/skygate/routes_admin_users.go "/admin/subnets" 1
 # B528 step 4: the DERP family — status page, cert-sync/metrics/dashboard controls,
 # config form and the relay CRUD (one of them served without authMW on purpose).
-check_family cmd/skygate/routes_admin_derp.go "/admin/derp" 19
+# B540 (v1.5.291) raised this count 19 → 20 DELIBERATELY: the relay page gained
+# POST /admin/derp/relays/test-all («Проверить все» over the stored rows instead of the
+# legacy derp.external_urls CSV). The number is the proof that a move was verbatim, so it
+# must be re-earned whenever a route is ADDED — that is the whole point of counting it.
+check_family cmd/skygate/routes_admin_derp.go "/admin/derp" 20
 # B528 step 5: the user-facing rules family — 15 in its own file; the sixteenth
 # (/my/exit-rules/relay-request) lives in the admin rules block, so the total across
 # the entrypoint must stay 16.
@@ -161,7 +165,7 @@ check_family cmd/skygate/routes_admin_devices.go "/admin/nodes" 2
 # migrate workflow (the dbmigrate wiring stayed behind, so the registry takes migrateSvc).
 check_family cmd/skygate/routes_admin_database.go "/admin/database" 13
 if [ -z "$C_MISS" ]; then
-  ok "C2: each moved family still carries exactly the registrations it had (update 11, exit-nodes 21, headscale 7, users 23, control-planes 2, subnets 1, derp 19, my/exit-rules 15, admin/exit-rules 15 (+1 shared), cluster 12, ha 12, backup 11, devices 9 (+ nodes 2), database 13)"
+  ok "C2: each moved family still carries exactly the registrations it had (update 11, exit-nodes 21, headscale 7, users 23, control-planes 2, subnets 1, derp 20, my/exit-rules 15, admin/exit-rules 15 (+1 shared), cluster 12, ha 12, backup 11, devices 9 (+ nodes 2), database 13)"
 else
   while IFS= read -r l; do [ -n "$l" ] && bad "C2: $l"; done <<< "$C_MISS"
 fi
