@@ -32,7 +32,8 @@
 #         MigrateRenamedDevicePrefs orchestrator
 #         (per-tick, in same goroutine as B229) +
 #         applyRenameMigration (live-mode UPSERT +
-#         DELETE in a transaction).
+#         DELETE in a transaction; since B530.1 the transaction itself lives in
+#         pref_store_rename_b530.go and this row checks BOTH files).
 #   E:    exitRulesRunner interface in handlers.go
 #         includes MigrateRenamedDevicePrefs.
 #   F:    config.go has PrefReconcileEnabled (env
@@ -64,6 +65,10 @@ hasf() { grep -qF -- "$2" "$1" 2>/dev/null; }
 HANDLER="internal/feature/admin/settings_pref_reconcile.go"
 HANDLERS_GO="internal/handlers/handlers.go"
 RENAME="internal/feature/exit_rules/reconciler_rename.go"
+# B530.1 moved the migration TRANSACTION behind the reconciler store; this file is the
+# one that carries it now (it is deliberately outside gosurface_reconciler, because it
+# writes device_rules on purpose — see B341).
+RENAME_STORE="internal/feature/exit_rules/pref_store_rename_b530.go"
 RENAME_TEST="internal/feature/exit_rules/reconciler_rename_b231_test.go"
 gosurface MAIN cmd/skygate/*.go
 CFG="internal/config/config.go"
@@ -141,12 +146,13 @@ fi
 # --- D: MigrateRenamedDevicePrefs orchestrator + applyRenameMigration ---
 if grep -E 'func \(s \*Service\) MigrateRenamedDevicePrefs' "$RENAME" >/dev/null && \
    grep -E 'func \(s \*Service\) applyRenameMigration' "$RENAME" >/dev/null && \
-   hasf "$RENAME" "BeginTx" && \
-   hasf "$RENAME" "INSERT INTO device_exit_node_prefs" && \
-   hasf "$RENAME" "DELETE FROM device_exit_node_prefs"; then
-  ok "D: MigrateRenamedDevicePrefs (orchestrator) + applyRenameMigration (tx with INSERT + DELETE)"
+   hasf "$RENAME_STORE" "BeginTx" && \
+   hasf "$RENAME_STORE" "INSERT INTO device_exit_node_prefs" && \
+   hasf "$RENAME_STORE" "DELETE FROM device_exit_node_prefs" && \
+   hasf "$RENAME_STORE" "UPDATE device_rules"; then
+  ok "D: MigrateRenamedDevicePrefs (orchestrator) + applyRenameMigration adapter, with the UPSERT + DELETE + device_rules cascade in one transaction (store file since B530.1)"
 else
-  fail "D: MigrateRenamedDevicePrefs / applyRenameMigration missing required SQL/transaction structure"
+  fail "D: MigrateRenamedDevicePrefs / applyRenameMigration missing required SQL/transaction structure (checked in $RENAME and $RENAME_STORE)"
 fi
 
 # --- E: exitRulesRunner interface has MigrateRenamedDevicePrefs ---

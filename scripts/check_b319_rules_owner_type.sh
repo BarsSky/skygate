@@ -68,7 +68,9 @@ TEST=internal/feature/exit_rules/reconciler_b319_test.go
 hdr "B319 — the rule lookup must run on PostgreSQL"
 
 # The QUERY, not the whole file: the doc comment quotes the old SQL on purpose.
-Q="$(awk '/ruleRows, err := s\.dbc\(\)\.QueryContext/{f=1} f{print} f&&/`, userID, hostname\)/{exit}' "$REC")"
+# B530.1 moved the query behind the reconciler's store, so the ANCHOR follows the
+# STATEMENT (what B319 is about), not the call site that used to open it.
+Q="$(awk '/SELECT exit_node_id, COUNT\(\*\)/{f=1} f{print} f&&/GROUP BY exit_node_id/{exit}' "$REC")"
 
 # --- A: the comparison is portable ---------------------------------------------------
 if grep -q 'OR device_id IN (' <<< "$Q"; then

@@ -71,7 +71,6 @@ package exit_rules
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"log"
 	"strings"
@@ -178,33 +177,13 @@ func (s *Service) MigrateRenamedDevicePrefs(ctx context.Context, n ReconcilerNot
 	live := PreferredExitReconcilerLive()
 	usernameCache := make(map[int64]string)
 
-	rows, err := s.dbc().QueryContext(ctx, `
-		SELECT user_id, device_hostname, exit_node_tag
-		  FROM device_exit_node_prefs
-		 WHERE device_hostname <> '' AND device_hostname IS NOT NULL
-	`)
+	// B530.1: the input list comes from the store (and it is NOT ListAllPrefs —
+	// that one joins portal_users and would drop a preference whose user row is
+	// missing; the rename pass must see every row with a real hostname).
+	prefs, err := s.prefStore().PrefsForRename(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("rename-migrator: list prefs: %w", err)
 	}
-	defer rows.Close()
-
-	type prefRow struct {
-		userID      int64
-		hostname    string
-		exitNodeTag string
-	}
-	var prefs []prefRow
-	for rows.Next() {
-		var p prefRow
-		if err := rows.Scan(&p.userID, &p.hostname, &p.exitNodeTag); err != nil {
-			continue
-		}
-		if p.userID == 0 || p.hostname == "" {
-			continue
-		}
-		prefs = append(prefs, p)
-	}
-	rows.Close()
 
 	var changes []RenameMigration
 	now := time.Now()
@@ -212,9 +191,7 @@ func (s *Service) MigrateRenamedDevicePrefs(ctx context.Context, n ReconcilerNot
 	for _, p := range prefs {
 		username := usernameCache[p.userID]
 		if username == "" {
-			_ = s.dbc().QueryRowContext(ctx,
-				`SELECT username FROM portal_users WHERE id = $1`, p.userID,
-			).Scan(&username)
+			username, _ = s.prefStore().Username(ctx, p.userID)
 			usernameCache[p.userID] = username
 		}
 
@@ -357,12 +334,10 @@ func (s *Service) classifyRenamePref(ctx context.Context, userID int64, username
 	// node_owner_map? (case-insensitive on hostname
 	// — B175 backfill uses LOWER(hostname) for
 	// comparison; we follow suit.)
-	var isPresent int
-	_ = s.dbc().QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM node_owner_map
-		 WHERE tagged_by_user_id = $1 AND LOWER(hostname) = LOWER($2)
-	`, userID, hostname).Scan(&isPresent)
-	cand.HasNodeOwnerMapRow = isPresent > 0
+	// B530.1: the two classification lookups are store methods now; a failed read
+	// keeps the pre-refactor meaning ("no row" / "no candidates").
+	present, _ := s.prefStore().HasNodeOwnerRow(ctx, userID, hostname)
+	cand.HasNodeOwnerMapRow = present
 	if cand.HasNodeOwnerMapRow {
 		// No need to look for rename candidates.
 		return cand
@@ -375,24 +350,12 @@ func (s *Service) classifyRenamePref(ctx context.Context, userID int64, username
 	// tag equality. The migration's UPSERT will
 	// NormalizeExitNodeTag the new hostname's tag
 	// via the B188 contract.
-	rows, err := s.dbc().QueryContext(ctx, `
-		SELECT hostname FROM node_owner_map
-		 WHERE tagged_by_user_id = $1
-		   AND tag = $2
-		   AND LOWER(hostname) <> LOWER($3)
-		 ORDER BY hostname
-	`, userID, exitNodeTag, hostname)
+	candidates, err := s.prefStore().RenameCandidates(ctx, userID, exitNodeTag, hostname)
 	if err != nil {
 		log.Printf("preferred-reconciler: rename-candidates for %s/%s: %v", username, hostname, err)
 		return cand
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var h string
-		if err := rows.Scan(&h); err == nil && h != "" {
-			cand.CandidatesForRename = append(cand.CandidatesForRename, h)
-		}
-	}
+	cand.CandidatesForRename = append(cand.CandidatesForRename, candidates...)
 	return cand
 }
 
@@ -415,7 +378,6 @@ func (s *Service) classifyRenamePref(ctx context.Context, userID int64, username
 //
 // 2026-09-03: v1.5.2 (B231).
 func (s *Service) applyRenameMigration(ctx context.Context, userID int64, oldHost, newHost, exitNodeTag string) (int64, error) {
-	conn := s.dbc()
 	// Resolve the canonical tag for the NEW
 	// hostname (might differ from exitNodeTag if
 	// exitNodeTag is the legacy form). If we can't
@@ -427,75 +389,11 @@ func (s *Service) applyRenameMigration(ctx context.Context, userID int64, oldHos
 	if tag, err := s.prefStore().NormalizeTag(newHost); err == nil && tag != "" {
 		canonical = tag
 	}
-	tx, err := conn.BeginTx(ctx, &sql.TxOptions{})
+	// B530.1: the three statements and their transaction live behind the store; the
+	// tag resolution above stays here because it needs NormalizeTag, not SQL.
+	rulesAffected, err := s.prefStore().MigratePrefRows(ctx, userID, oldHost, newHost, canonical)
 	if err != nil {
-		return 0, fmt.Errorf("rename-migrator: begin tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	// UPSERT new (user, new_hostname). ON CONFLICT
-	// (the (user, new_hostname) PK is already taken
-	// by another row — should never happen because
-	// we classified Normal otherwise, but
-	// defensive): DO NOTHING. The migration is
-	// effectively a no-op in that case (and the
-	// DELETE below still cleans up the old row).
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO device_exit_node_prefs
-			(user_id, device_hostname, exit_node_tag, set_by_user_id, updated_at, via_enabled)
-		VALUES ($1, $2, $3, 0, $4, 1)
-		ON CONFLICT(user_id, device_hostname) DO UPDATE
-			SET exit_node_tag = EXCLUDED.exit_node_tag,
-			    via_enabled    = EXCLUDED.via_enabled,
-			    updated_at     = EXCLUDED.updated_at
-	`, userID, newHost, canonical, time.Now().Unix()); err != nil {
-		return 0, fmt.Errorf("rename-migrator: upsert new: %w", err)
-	}
-	// DELETE old (user, old_hostname). If the old
-	// row doesn't exist (race with the operator
-	// doing the same manual rename), the DELETE
-	// is a no-op.
-	if _, err := tx.ExecContext(ctx, `
-		DELETE FROM device_exit_node_prefs
-		 WHERE user_id = $1 AND device_hostname = $2
-	`, userID, oldHost); err != nil {
-		return 0, fmt.Errorf("rename-migrator: delete old: %w", err)
-	}
-
-	// B-rename-rules (v1.5.45, 2026-09-22): the SAME rename
-	// must propagate to the denormalised exit_node_id +
-	// device_hostname columns in device_rules. Pre-fix B231
-	// only updated device_exit_node_prefs — the rule rows
-	// kept their old `exit_node_id="node"` and the ACL
-	// builder continued to emit `via: tag:dev-infra-node`,
-	// which didn't match the new node's tag
-	// (`tag:dev-infra-exit-node-vps`). Tailscale silently
-	// ignored the via= pin and traffic went through DERP /
-	// default. The fix: same transaction that moves the pref
-	// also UPDATEs every rule for the user that pointed at
-	// oldHost (via exit_node_id OR via device_hostname).
-	//
-	// The UPDATE skips enabled=0 rows: a disabled rule is
-	// not part of the live ACL (the per-rule status loop in
-	// form_my.go skips it), so renaming it does not affect
-	// anything the operator sees. Re-enabling it later will
-	// still hit the same stale `node` exit_node_id — the
-	// operator has to fix that themselves, the migration is
-	// only for live rules.
-	res, err := tx.ExecContext(ctx, `
-		UPDATE device_rules
-		   SET exit_node_id   = $1,
-		       device_hostname = COALESCE(NULLIF($2, ''), device_hostname)
-		 WHERE user_id = $3
-		   AND enabled = 1
-		   AND (exit_node_id = $4 OR device_hostname = $4)
-	`, newHost, newHost, userID, oldHost)
-	if err != nil {
-		return 0, fmt.Errorf("rename-migrator: update device_rules: %w", err)
-	}
-	rulesAffected, _ := res.RowsAffected()
-
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("rename-migrator: commit: %w", err)
+		return 0, fmt.Errorf("rename-migrator: %w", err)
 	}
 	return rulesAffected, nil
 }

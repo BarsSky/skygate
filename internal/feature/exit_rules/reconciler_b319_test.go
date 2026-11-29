@@ -122,13 +122,16 @@ func TestB319_RuleLookupDoesNotCompareIntegerWithTextColumn(t *testing.T) {
 	// Scope the assertion to the QUERY, not the file: the doc comment above the query
 	// quotes the old SQL on purpose (it is the record of the defect), and a contract
 	// that cannot tell code from history would forbid documenting it.
-	idx := strings.Index(text, "ruleRows, err := s.dbc().QueryContext")
+	// B530.1 moved the query behind the reconciler store, so the anchor is the
+	// STATEMENT: a contract that pins the call site stops verifying the rule the
+	// moment the data access moves (the B339 class, in Go).
+	idx := strings.Index(text, "SELECT exit_node_id, COUNT(*)")
 	if idx < 0 {
 		t.Fatal("the rule lookup query was not found — the contract cannot be checked")
 	}
 	query := text[idx:]
-	if end := strings.Index(query, "`, userID, hostname)"); end > 0 {
-		query = query[:end]
+	if end := strings.Index(query, "GROUP BY exit_node_id"); end > 0 {
+		query = query[:end+len("GROUP BY exit_node_id")]
 	}
 	if strings.Contains(query, "OR device_id IN (") {
 		t.Error("the rule lookup still compares INTEGER device_id with TEXT node_id directly — PostgreSQL answers `operator does not exist: integer = text` and the reconciler skips every device with an ownership row")
