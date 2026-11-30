@@ -23,28 +23,41 @@ import (
 // startHeadscaleUpdateMonitor asks the RUNNING headscale what version it is (B297) and,
 // when polling is enabled, wires the version monitor into the app and the bot.
 func (b bootCtx) startHeadscaleUpdateMonitor() {
+	// B542 — the declaration now has a home in the database, so the last detected
+	// version survives a restart and a probe that cannot answer. The ENV value still
+	// wins when set (the operator's explicit word), which is why the resolution is one
+	// pure function instead of an if-chain here.
+	envPin := b.cfg.HeadscaleVersionPin
+	storedPin, storedSrc := b.headscaleVersionPinFromDB()
+	declared, declaredSource := headscale_version.ResolveDeclaredPin(envPin, storedPin, storedSrc)
+	if declaredSource != headscale_version.PinSourceEnv && declaredSource != headscale_version.PinSourceNone {
+		log.Printf("headscale-version: declaration comes from the database (%s): %q", declaredSource, declared)
+	}
 	hsVer := b.hs.DetectServerVersion(b.ctx)
 	if hsVer.Found() {
 		log.Printf("headscale-version: running headscale is %s (via %s)", hsVer.Version, hsVer.Via)
 		// B495: the capability table, so the journal answers "can this daemon do X" without anybody
 		// re-deriving it from a version number. TD-5/RR-5 (per-user DNS) is gated on ExtraRecords.
 		log.Printf("headscale-capabilities: %s", headscale.CapabilitiesFor(hsVer.Version).Summary())
-		if b.cfg.HeadscaleVersionPin != "" &&
-			headscale_version.CompareSemver(hsVer.Version, b.cfg.HeadscaleVersionPin) != 0 {
-			log.Printf("headscale-version: MISMATCH — SKYGATE_HEADSCALE_VERSION_PIN says %q but the daemon answered %s; the DETECTED version is used for the update comparison (fix or clear the pin)",
-				b.cfg.HeadscaleVersionPin, hsVer.Version)
+		if declared != "" &&
+			headscale_version.CompareSemver(hsVer.Version, declared) != 0 {
+			log.Printf("headscale-version: MISMATCH — the declared version (%s) is %q but the daemon answered %s; the DETECTED version is used for the update comparison",
+				declaredSource, declared, hsVer.Version)
 		}
+		// B542: the panel writes the AUTO declaration itself — but only when the
+		// operator has not spoken (env or a manual pin).
+		declared = b.persistAutoVersionPin(hsVer.Version, declared, declaredSource)
 	} else {
-		log.Printf("headscale-version: could not detect the running headscale (%s) — falling back to SKYGATE_HEADSCALE_VERSION_PIN=%q",
-			hsVer.Reason(), b.cfg.HeadscaleVersionPin)
+		log.Printf("headscale-version: could not detect the running headscale (%s) — falling back to the declared version %q (source %s)",
+			hsVer.Reason(), declared, declaredSource)
 	}
 	if b.cfg.HeadscalePollInterval > 0 {
-		hsMon := headscale_version.NewMonitor(b.db.DB, b.cfg.HeadscaleVersionPin, b.app.Notifier)
+		hsMon := headscale_version.NewMonitor(b.db.DB, declared, b.app.Notifier)
 		hsMon.CheckEvery = b.cfg.HeadscalePollInterval
 		// B297: re-probe on every tick (and once immediately in Start), so a
 		// headscale upgrade is reflected without a skygate restart. The monitor
 		// keeps the declaration for display and reports the mismatch.
-		hsMon.DeclaredPin = b.cfg.HeadscaleVersionPin
+		hsMon.DeclaredPin = declared
 		hsMon.VersionProbe = b.hs.VersionProbe
 		hsMon.Start(b.ctx)
 		b.app.HeadscaleUpdateMonitor = hsMon

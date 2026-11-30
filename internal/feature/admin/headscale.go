@@ -37,6 +37,12 @@ type headscaleServiceView struct {
 	HelperArmed  bool
 	LastResult   headscale.ServiceApplyResult
 	RestartBlock string // i18n key explaining why the button is disabled ("" = enabled)
+	// B542 — WHICH door this install uses, and what is missing when none exists.
+	RestartMode      headscale.RestartMode
+	RestartModeKey   string // i18n key: "restart_via_helper" | "restart_via_docker" | "restart_via_direct" ("" = no door)
+	InstallKey       string // i18n key: "install_helper_root" | "install_helper_sudo" | "install_helper_manual"
+	CanInstall       bool   // the panel itself may run the bundled installer
+	ManualInstallCmd string // the line the operator can paste when it cannot
 	// B535: is a restart still waiting for the privileged applier, and does the last
 	// verdict actually describe the service this page just measured.
 	Pending     headscale.ServicePending
@@ -110,13 +116,41 @@ func (s *Service) buildHeadscaleServiceView() headscaleServiceView {
 	if v.Pending.Present && !v.Pending.Since.IsZero() {
 		v.PendingSinceTxt = localtime.FormatSeconds(v.Pending.Since)
 	}
-	switch {
-	case facts.Manager == "" || facts.Manager == "none":
-		v.RestartBlock = "headscale_service.restart_blocked_absent"
-	case !v.HelperArmed:
-		v.RestartBlock = "headscale_service.restart_blocked_helper"
+	// B542: the restart button is enabled only for a door this install really has,
+	// and the page names that door. Before this block the only door was the
+	// root-owned applier, so every docker install (where sudo does not exist and
+	// the socket IS mounted) read «кнопка недоступна».
+	v.RestartMode = facts.Restart.Mode()
+	switch v.RestartMode {
+	case headscale.RestartViaHelper:
+		v.RestartModeKey = "headscale_service.restart_via_helper"
+	case headscale.RestartViaDocker:
+		v.RestartModeKey = "headscale_service.restart_via_docker"
+	case headscale.RestartViaDirect:
+		v.RestartModeKey = "headscale_service.restart_via_direct"
 	}
+	v.RestartBlock = facts.Restart.BlockedKey()
+	v.InstallKey = facts.Restart.InstallKey()
+	v.CanInstall = facts.Restart.InstallableFromPage()
+	v.ManualInstallCmd = manualInstallCommand(facts.Restart)
 	return v
+}
+
+// manualInstallCommand is the exact line the operator can paste when the panel
+// cannot install the helper itself — or the restart command when the install kind
+// has no helper at all (docker, where the door is the socket).
+func manualInstallCommand(caps headscale.RestartCaps) string {
+	if caps.Mode() == headscale.RestartViaDocker {
+		return ""
+	}
+	if caps.Manager == "docker" {
+		container := caps.Container
+		if container == "" {
+			container = "headscale"
+		}
+		return "docker compose restart " + container + "   # or: docker restart " + container
+	}
+	return "sudo bash deploy/install-service-helper.sh"
 }
 
 // GetAdminHeadscale renders /admin/headscale. Admin-only.
@@ -178,31 +212,66 @@ func (s *Service) GetAdminHeadscale(w http.ResponseWriter, r *http.Request) {
 	// Flash values: the B533 codes are translated; everything else is passed
 	// through exactly as before (existing links use raw codes like "checked").
 	flashOK := r.URL.Query().Get("ok")
-	if flashOK == "service_restart_queued" {
+	switch flashOK {
+	case "service_restart_queued":
 		flashOK = i18n.T(lang, "headscale_service.flash_queued")
+	case "service_restarted_docker":
+		flashOK = i18n.T(lang, "headscale_service.restarted_docker")
+	case "service_restarted_direct":
+		flashOK = i18n.T(lang, "headscale_service.restarted_direct")
+	case "service_helper_installed":
+		flashOK = i18n.T(lang, "headscale_service.install_helper_ok")
 	}
 	flashErr := r.URL.Query().Get("err")
-	if flashErr == "service_helper_missing" {
+	switch flashErr {
+	case "service_helper_missing":
 		flashErr = i18n.T(lang, "headscale_service.flash_helper_missing")
+	case "service_helper_install_manual":
+		flashErr = i18n.T(lang, "headscale_service.install_helper_manual_needed")
+	case "service_helper_install_incomplete":
+		flashErr = i18n.T(lang, "headscale_service.install_helper_incomplete")
+	}
+
+	// B542 — the version DECLARATION and where it came from. The write (when the panel
+	// may make it) happens here, because this is the moment an operator is looking at
+	// the number that is about to change.
+	pinState := s.resolveVersionPin(s.cfgHeadscaleVersionPin(), version.Detected)
+	pinSourceKey := ""
+	if pinState.Source != "" && pinState.Source != headscale_version.PinSourceNone {
+		pinSourceKey = "headscale_admin.version_pin_source_" + string(pinState.Source)
 	}
 
 	s.Backend.RenderWithLayout(w, r, "admin/headscale.html", c, map[string]any{
-		"Page":         "admin/headscale",
-		"Title":        i18n.T(lang, "title.admin_headscale"),
-		"StateKey":     stateKey,
-		"StateText":    i18n.T(lang, stateKey),
-		"MonitorOK":    monitorOK,
-		"Pinned":       pinned,
-		"Version":      version,
-		"Latest":       latest,
-		"Update":       update,
-		"Breaking":     brk,
-		"CheckedAt":    checkedAt,
-		"History":      history,
-		"Service":      svc,
-		"FlashSuccess": flashOK,
-		"FlashError":   flashErr,
+		"Page":      "admin/headscale",
+		"Title":     i18n.T(lang, "title.admin_headscale"),
+		"StateKey":  stateKey,
+		"StateText": i18n.T(lang, stateKey),
+		"MonitorOK": monitorOK,
+		"Pinned":    pinned,
+		"Version":   version,
+		"Latest":    latest,
+		"Update":    update,
+		"Breaking":  brk,
+		"CheckedAt": checkedAt,
+		"History":   history,
+		"Service":   svc,
+		// B542: the declaration the page shows is the RESOLVED one (env → manual → auto),
+		// and the source is named, so «откуда это число» never has to be guessed.
+		"VersionPin":       pinState.Declared,
+		"VersionPinSource": pinSourceKey,
+		"FlashSuccess":     flashOK,
+		"FlashError":       flashErr,
 	})
+}
+
+// cfgHeadscaleVersionPin returns the operator's env declaration, which outranks the
+// stored one. Read from the service's own config so the page and the boot path cannot
+// disagree about which number is the declaration.
+func (s *Service) cfgHeadscaleVersionPin() string {
+	if s.Cfg == nil {
+		return ""
+	}
+	return s.Cfg.HeadscaleVersionPin
 }
 
 // PostAdminHeadscaleCheckNow forces the monitor to re-poll GitHub right now.
@@ -226,36 +295,119 @@ func (s *Service) PostAdminHeadscaleCheckNow(w http.ResponseWriter, r *http.Requ
 	http.Redirect(w, r, "/admin/headscale?ok=checked", http.StatusFound)
 }
 
-// PostAdminHeadscaleServiceRestart is the B533 action: hand "restart the
-// headscale service" to the root-owned applier.
+// PostAdminHeadscaleServiceRestart restarts headscale through the door THIS
+// install actually has (B533 introduced the first one, B542 the ladder).
 //
-// It never restarts anything itself. Two measured reasons: the native skygate
-// unit has no right to call `systemctl restart` (unprivileged user,
-// ProtectSystem=strict), and an in-process restart would die with the cgroup it
-// belongs to (AGENTS trap #7). The request is DATA (an action plus an
-// allow-listed service name); the applier validates it again and writes its
-// verdict back as a file this page renders on the next load.
+//   - helper: the request is DATA (an action plus an allow-listed service name);
+//     the root-owned applier validates it again and writes its verdict back as a
+//     file this page renders on the next load. Used on native installs and on any
+//     install where the operator installed the helper.
+//   - docker: the panel restarts the CONTAINER. No sudo and no helper are
+//     involved — docker-compose mounts /var/run/docker.sock for the headscale CLI,
+//     and `docker-cli` is in the image, so this is the door a VPS actually has
+//     («на VPS и в докере sudo отсутствует»).
+//   - direct: the panel process itself is root, so it calls systemctl/rc-service.
+//   - anything else: refuse with the measured reason and the command to paste.
+//
+// The one thing it must never do is pretend: an unsupported door is an audited
+// refusal, not a green flash.
 func (s *Service) PostAdminHeadscaleServiceRestart(w http.ResponseWriter, r *http.Request) {
 	c := s.Backend.CurrentUser(r)
 	if c == nil || !c.IsAdmin {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	err := headscale.RequestServiceAction("restart", "headscale")
-	switch {
-	case errors.Is(err, headscale.ErrServiceHelperUnavailable):
+	v := s.buildHeadscaleServiceView()
+	ctx := r.Context()
+	switch v.RestartMode {
+	case headscale.RestartViaHelper:
+		err := headscale.RequestServiceAction("restart", "headscale")
+		switch {
+		case errors.Is(err, headscale.ErrServiceHelperUnavailable):
+			s.Backend.Audit(c.UserID, c.Username, "headscale.restart_refused",
+				"privileged service applier is not installed (deploy/install-service-helper.sh)")
+			http.Redirect(w, r, "/admin/headscale?err=service_helper_missing", http.StatusFound)
+			return
+		case err != nil:
+			s.Backend.Audit(c.UserID, c.Username, "headscale.restart_refused", err.Error())
+			http.Redirect(w, r, "/admin/headscale?err="+url.QueryEscape(err.Error()), http.StatusFound)
+			return
+		}
+		s.Backend.Audit(c.UserID, c.Username, "headscale.restart_queued",
+			"request handed to skygate-apply-service.sh (SERVICE=headscale)")
+		http.Redirect(w, r, "/admin/headscale?ok=service_restart_queued#service", http.StatusFound)
+	case headscale.RestartViaDocker:
+		container := v.Facts.Restart.Container
+		if err := headscale.RestartContainer(ctx, container); err != nil {
+			s.Backend.Audit(c.UserID, c.Username, "headscale.restart_refused", "docker: "+err.Error())
+			http.Redirect(w, r, "/admin/headscale?err="+url.QueryEscape(err.Error()), http.StatusFound)
+			return
+		}
+		s.Backend.Audit(c.UserID, c.Username, "headscale.restart_docker",
+			"container restarted through the docker door: "+container)
+		http.Redirect(w, r, "/admin/headscale?ok=service_restarted_docker#service", http.StatusFound)
+	case headscale.RestartViaDirect:
+		if err := headscale.RestartLocalService(ctx, v.Facts.Manager, v.Facts.Unit); err != nil {
+			s.Backend.Audit(c.UserID, c.Username, "headscale.restart_refused", "direct: "+err.Error())
+			http.Redirect(w, r, "/admin/headscale?err="+url.QueryEscape(err.Error()), http.StatusFound)
+			return
+		}
+		s.Backend.Audit(c.UserID, c.Username, "headscale.restart_direct",
+			"service restarted by the panel (running as root): "+v.Facts.Unit)
+		http.Redirect(w, r, "/admin/headscale?ok=service_restarted_direct#service", http.StatusFound)
+	default:
+		// No door. Say which one is missing and hand over the command.
 		s.Backend.Audit(c.UserID, c.Username, "headscale.restart_refused",
-			"privileged service applier is not installed (deploy/install-service-helper.sh)")
-		http.Redirect(w, r, "/admin/headscale?err=service_helper_missing", http.StatusFound)
-		return
-	case err != nil:
-		s.Backend.Audit(c.UserID, c.Username, "headscale.restart_refused", err.Error())
-		http.Redirect(w, r, "/admin/headscale?err="+strconv.Quote(err.Error()), http.StatusFound)
+			"no restart door on this install: "+string(v.RestartMode))
+		http.Redirect(w, r, "/admin/headscale?err=service_helper_missing#service", http.StatusFound)
+	}
+}
+
+// PostAdminHeadscaleServiceInstallHelper installs the privileged service helper
+// from the page (B542).
+//
+// Two rungs, both MEASURED and both audited:
+//   - the panel is root                      → run the bundled installer;
+//   - `sudo -n true` answers (NOPASSWD)      → run it through that sudo;
+//   - otherwise                              → refuse, and the page keeps showing
+//     the exact command (`sudo bash deploy/install-service-helper.sh`).
+//
+// It never asks for a password: an operator who has no passwordless sudo gets the
+// instruction, not a hanging request.
+func (s *Service) PostAdminHeadscaleServiceInstallHelper(w http.ResponseWriter, r *http.Request) {
+	c := s.Backend.CurrentUser(r)
+	if c == nil || !c.IsAdmin {
+		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	s.Backend.Audit(c.UserID, c.Username, "headscale.restart_queued",
-		"request handed to skygate-apply-service.sh (SERVICE=headscale)")
-	http.Redirect(w, r, "/admin/headscale?ok=service_restart_queued", http.StatusFound)
+	ctx := r.Context()
+	v := s.buildHeadscaleServiceView()
+	caps := v.Facts.Restart
+	if !caps.IsRoot {
+		if !headscale.ProbePasswordlessSudo(ctx) {
+			s.Backend.Audit(c.UserID, c.Username, "headscale.helper_install_refused",
+				"the panel is not root and passwordless sudo is not available")
+			http.Redirect(w, r, "/admin/headscale?err=service_helper_install_manual#service", http.StatusFound)
+			return
+		}
+		caps.Sudo = true
+	}
+	res, err := headscale.InstallServiceHelper(ctx, caps)
+	if err != nil {
+		s.Backend.Audit(c.UserID, c.Username, "headscale.helper_install_failed",
+			"method="+res.Method+" err="+err.Error())
+		http.Redirect(w, r, "/admin/headscale?err="+url.QueryEscape(err.Error()), http.StatusFound)
+		return
+	}
+	s.Backend.Audit(c.UserID, c.Username, "headscale.helper_installed",
+		"method="+res.Method+" armed="+boolWord(res.Armed))
+	if !res.Armed {
+		// The installer exited 0 but the helper is still not armed — the page must
+		// keep saying «кнопка недоступна», so the flash says so too.
+		http.Redirect(w, r, "/admin/headscale?err=service_helper_install_incomplete#service", http.StatusFound)
+		return
+	}
+	http.Redirect(w, r, "/admin/headscale?ok=service_helper_installed#service", http.StatusFound)
 }
 
 // PostAdminHeadscaleServiceCheck measures the service RIGHT NOW and puts the verdict
