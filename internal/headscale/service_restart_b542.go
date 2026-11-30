@@ -79,6 +79,10 @@ type RestartCaps struct {
 	// Manager is the measured manager of the service ("systemd", "openrc",
 	// "docker", "none").
 	Manager string
+	// HelperStatus is the VERIFIED native door (B543): which piece of the
+	// applier + path unit chain is missing, when one is. HelperArmed is true only
+	// when this verdict is HelperOK.
+	HelperStatus ServiceHelperStatus
 }
 
 // Mode is the ladder. Order matters: the applier outranks docker (it is the
@@ -147,12 +151,19 @@ func (c RestartCaps) InstallableFromPage() bool {
 
 // MeasureRestartCaps collects the capability set. Every field is measured; a
 // missing tool is a fact, not an error.
+//
+// B543: the applier rung is decided by the VERIFIED door (CheckServiceHelper), not by
+// "two files exist". A path unit that is present but not enabled — or that watches a
+// different directory than the panel writes to — used to count as armed, so the
+// operator got a green «запрос отправлен» and nothing happened.
 func MeasureRestartCaps(ctx context.Context, manager, container string) RestartCaps {
+	help := CheckServiceHelper(ctx, manager)
 	caps := RestartCaps{
-		HelperArmed: ServiceHelperArmed(),
-		Container:   strings.TrimSpace(container),
-		IsRoot:      os.Geteuid() == 0,
-		Manager:     manager,
+		HelperArmed:  help.Healthy(),
+		HelperStatus: help,
+		Container:    strings.TrimSpace(container),
+		IsRoot:       os.Geteuid() == 0,
+		Manager:      manager,
 	}
 	if _, err := exec.LookPath(dockerBinary()); err == nil {
 		caps.DockerCLI = true

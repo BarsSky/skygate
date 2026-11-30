@@ -40,6 +40,7 @@ func loadHeadscaleBody(t *testing.T) *template.Template {
 	}
 	tpl, err := template.New("test").Funcs(template.FuncMap{
 		"t":        func(key string, args ...any) string { return key },
+		"tf":       func(key string, args ...any) string { return key }, // B543: the page formats with tf
 		"th":       func(key string, args ...any) template.HTML { return template.HTML(key) },
 		"dt":       func(t time.Time) string { return t.Format(time.RFC3339) },
 		"dts":      func(t time.Time) string { return t.Format(time.RFC3339) },
