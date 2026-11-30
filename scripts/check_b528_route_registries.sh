@@ -127,7 +127,11 @@ check_family() {
 }
 check_family cmd/skygate/routes_admin_update.go "/admin/update" 11
 check_family cmd/skygate/routes_admin_exit_nodes.go "/admin/exit-nodes" 21
-check_family cmd/skygate/routes_headscale.go "/admin/headscale" 7
+# B542 (v1.5.293) raised this count 7 → 8 DELIBERATELY: /admin/headscale gained
+# POST /admin/headscale/service/install-helper, so the operator can install the
+# restart helper from the page instead of copying a command out of it. The number is
+# the proof that a move was verbatim, so it is re-earned whenever a route is added.
+check_family cmd/skygate/routes_headscale.go "/admin/headscale" 8
 # B528 step 3: the users page, its per-user control plane and the subnet landing page.
 check_family cmd/skygate/routes_admin_users.go "/admin/users" 23
 check_family cmd/skygate/routes_admin_users.go "/admin/control-planes" 2
@@ -165,7 +169,7 @@ check_family cmd/skygate/routes_admin_devices.go "/admin/nodes" 2
 # migrate workflow (the dbmigrate wiring stayed behind, so the registry takes migrateSvc).
 check_family cmd/skygate/routes_admin_database.go "/admin/database" 13
 if [ -z "$C_MISS" ]; then
-  ok "C2: each moved family still carries exactly the registrations it had (update 11, exit-nodes 21, headscale 7, users 23, control-planes 2, subnets 1, derp 20, my/exit-rules 15, admin/exit-rules 15 (+1 shared), cluster 12, ha 12, backup 11, devices 9 (+ nodes 2), database 13)"
+  ok "C2: each moved family still carries exactly the registrations it had (update 11, exit-nodes 21, headscale 8, users 23, control-planes 2, subnets 1, derp 20, my/exit-rules 15, admin/exit-rules 15 (+1 shared), cluster 12, ha 12, backup 11, devices 9 (+ nodes 2), database 13)"
 else
   while IFS= read -r l; do [ -n "$l" ] && bad "C2: $l"; done <<< "$C_MISS"
 fi

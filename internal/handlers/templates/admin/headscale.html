@@ -36,7 +36,7 @@
       </form>
       {{if not .RestartBlock}}
       <form method="post" action="/admin/headscale/service/restart" style="display:inline">
-        <button type="submit" class="btn btn-sm"><i class="fa-solid fa-arrows-rotate"></i> {{t "headscale_service.restart"}}</button>
+        <button type="submit" class="btn btn-sm" title="{{if .RestartModeKey}}{{t .RestartModeKey}}{{end}}"><i class="fa-solid fa-arrows-rotate"></i> {{t "headscale_service.restart"}}</button>
       </form>
       {{end}}
     </div>
@@ -54,9 +54,30 @@
   </div>
   {{end}}
 
+  {{/* B542 — WHICH DOOR restarts this headscale, said out loud. A native install
+       uses the root-owned applier; a docker install (where sudo does not exist at
+       all) restarts the CONTAINER through the socket the compose file already
+       mounts; a root process on a bare host calls systemctl itself. */}}
+  {{if and (not .RestartBlock) .RestartModeKey}}
+  <div style="margin-top:12px;color:var(--text-muted);font-size:12px">
+    <i class="fa-solid fa-door-open"></i> {{t .RestartModeKey}}
+  </div>
+  {{end}}
+
   {{if .RestartBlock}}
   <div class="alert alert-warning" style="margin-top:12px">
     <i class="fa-solid fa-circle-info"></i> {{t .RestartBlock}}
+    {{if .InstallKey}}<div style="margin-top:6px;font-size:12px">{{t .InstallKey}}</div>{{end}}
+    {{if .CanInstall}}
+    <form method="post" action="/admin/headscale/service/install-helper" style="margin-top:10px">
+      <button type="submit" class="btn btn-sm btn-primary"><i class="fa-solid fa-download"></i> {{t "headscale_service.install_helper_btn"}}</button>
+    </form>
+    {{else if .ManualInstallCmd}}
+    <div style="margin-top:8px">
+      <div style="font-size:12px;color:var(--text-muted)">{{t "headscale_service.install_helper_manual_cmd"}}</div>
+      <code style="font-size:12px;overflow-wrap:break-word">{{.ManualInstallCmd}}</code>
+    </div>
+    {{end}}
   </div>
   {{end}}
 
@@ -294,9 +315,13 @@
       </div>
     </div>
     <div>
+      {{/* B542 — the declaration is resolved (env → manual → auto) and its SOURCE is
+           named: «авто выставление» must be visible as automatic, not look like a number
+           the operator typed. */}}
       <div style="color:var(--text-muted);font-size:12px">{{t "headscale_admin.version_declared_label"}}</div>
       <div style="font-size:18px;font-weight:600">
-        {{if .Version.Declared}}<code>{{.Version.Declared}}</code>{{else}}<span style="color:var(--text-muted)">{{t "headscale_admin.pinned_unset"}}</span>{{end}}
+        {{if .VersionPin}}<code>{{.VersionPin}}</code>{{else}}<span style="color:var(--text-muted)">{{t "headscale_admin.pinned_unset"}}</span>{{end}}
+        {{if .VersionPinSource}}<span class="tag" style="font-size:10px;margin-left:6px">{{t .VersionPinSource}}</span>{{end}}
       </div>
       <div style="color:var(--text-muted);font-size:11px;margin-top:4px">{{t "headscale_admin.version_declared_help"}}</div>
     </div>

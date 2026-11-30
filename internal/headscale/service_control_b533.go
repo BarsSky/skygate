@@ -137,6 +137,12 @@ type ServiceFacts struct {
 	// The page then says so instead of making a claim about clients.
 	ClientUnmeasured bool
 
+	// B542 — WHAT THIS INSTALL CAN DO about a restart, measured. The page used to
+	// have one door (the root-owned applier) and said «unavailable» on every docker
+	// install, where the correct door is the docker socket the compose file already
+	// mounts for the headscale CLI.
+	Restart RestartCaps
+
 	PolicyStatus string // the B272 PolicyAuditStatus, when it was measured
 	PolicyPath   string
 
@@ -786,6 +792,9 @@ func (c *Client) CollectServiceFacts(ctx context.Context, probe ServiceProbe) Se
 		f.PolicyPath = audit.Path
 	}
 
+	// B542: the container name is the same one the CLI path uses (`headscale` by
+	// default), so a docker install needs no new configuration.
+	f.Restart = MeasureRestartCaps(ctx, f.Manager, c.containerOr("headscale"))
 	f.Remediations = DeriveServiceRemediations(f)
 	return f
 }

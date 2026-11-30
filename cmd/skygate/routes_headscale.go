@@ -46,6 +46,13 @@ func registerHeadscaleRoutes(mux *http.ServeMux, authMW func(http.Handler) http.
 	// the same privilege split the policy (B272.3) and local-routes (B293)
 	// appliers use, because the native unit is unprivileged.
 	mux.Handle("POST /admin/headscale/service/restart", authMW(http.HandlerFunc(adminSvc.PostAdminHeadscaleServiceRestart)))
+	// B542 (2026-11-29) — install the privileged service helper FROM THE PAGE.
+	// Until this block the page could only say «помощник не установлен»: an
+	// operator on a VPS (docker, no sudo at all) had no door, and a native
+	// operator had to copy a command out of the page. The handler runs the bundled
+	// installer when the panel IS root or when passwordless sudo answers, and
+	// otherwise refuses with the exact command — audited either way.
+	mux.Handle("POST /admin/headscale/service/install-helper", authMW(http.HandlerFunc(adminSvc.PostAdminHeadscaleServiceInstallHelper)))
 	// B535 — «а что теперь»: measure the service now and report the verdict in the
 	// flash, so the answer the operator reads is provably from this moment.
 	mux.Handle("POST /admin/headscale/service/check", authMW(http.HandlerFunc(adminSvc.PostAdminHeadscaleServiceCheck)))
