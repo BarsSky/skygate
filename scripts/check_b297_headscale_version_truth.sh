@@ -255,7 +255,12 @@ if grep -q 'version = s.HeadscaleUpdateMonitor.VersionStatus()' "$ADMIN" && grep
 else
   bad "G1: the handler does not read the version status"
 fi
-for pat in '{{if .Version.Mismatch}}' '{{.Version.Detected}}' '{{.Version.Via}}' '{{.Version.Err}}' '{{.Version.Declared}}'; do
+# B542 RENEGOTIATED: the declaration the page shows is the RESOLVED one (env → manual
+# → auto), spelled {{.VersionPin}} and rendered with its SOURCE as a tag
+# ({{t .VersionPinSource}}). Keeping {{.Version.Declared}} here would demand that the
+# page show the raw .env value beside a fresher auto one — the page's whole point is
+# that the number it shows has a provable origin.
+for pat in '{{if .Version.Mismatch}}' '{{.Version.Detected}}' '{{.Version.Via}}' '{{.Version.Err}}' '{{.VersionPin}}' '{{t .VersionPinSource}}'; do
   if grep -qF "$pat" "$TMPL"; then
     ok "G2: the template renders $pat"
   else
