@@ -43,6 +43,10 @@ type headscaleServiceView struct {
 	InstallKey       string // i18n key: "install_helper_root" | "install_helper_sudo" | "install_helper_manual"
 	CanInstall       bool   // the panel itself may run the bundled installer
 	ManualInstallCmd string // the line the operator can paste when it cannot
+	// B543 — WHAT the verified native door is missing, when a piece of it is.
+	HelperVerdict    string // "ok" | "applier_missing" | "unit_missing" | "unit_inactive" | "dir_mismatch" | "not_applicable"
+	HelperVerdictKey string // i18n key for the verdict ("" = nothing to say)
+	HelperDetail     string // the measured evidence (paths, enabled/active flags)
 	// B535: is a restart still waiting for the privileged applier, and does the last
 	// verdict actually describe the service this page just measured.
 	Pending     headscale.ServicePending
@@ -133,6 +137,15 @@ func (s *Service) buildHeadscaleServiceView() headscaleServiceView {
 	v.InstallKey = facts.Restart.InstallKey()
 	v.CanInstall = facts.Restart.InstallableFromPage()
 	v.ManualInstallCmd = manualInstallCommand(facts.Restart)
+	// B543: the native door is VERIFIED, not assumed — and when a piece is missing the
+	// page names that piece instead of repeating «помощник не установлен» for a door
+	// whose files exist but whose unit never fires.
+	v.HelperVerdict = string(facts.Restart.HelperStatus.Verdict)
+	v.HelperDetail = facts.Restart.HelperStatus.Detail
+	if v.HelperVerdict != "" && v.HelperVerdict != string(headscale.HelperOK) &&
+		v.HelperVerdict != string(headscale.HelperNotApplicable) {
+		v.HelperVerdictKey = "headscale_service.helper_verdict_" + v.HelperVerdict
+	}
 	return v
 }
 
@@ -240,6 +253,15 @@ func (s *Service) GetAdminHeadscale(w http.ResponseWriter, r *http.Request) {
 	if pinState.Source != "" && pinState.Source != headscale_version.PinSourceNone {
 		pinSourceKey = "headscale_admin.version_pin_source_" + string(pinState.Source)
 	}
+	// B543 — «когда версия изменилась». An upgrade done OUTSIDE skygate (a shell, the OS
+	// package manager, another tool) is invisible otherwise: the page shows a number, and a
+	// number that never moved looks identical to one that did.
+	versionChange := s.trackVersion(version.Detected)
+	versionChangeText := ""
+	if versionChange.Changed && versionChange.From != "" {
+		versionChangeText = fmt.Sprintf(i18n.T(lang, "headscale_admin.version_changed_line"),
+			versionChange.From, versionChange.To, versionChange.At)
+	}
 
 	s.Backend.RenderWithLayout(w, r, "admin/headscale.html", c, map[string]any{
 		"Page":      "admin/headscale",
@@ -259,8 +281,13 @@ func (s *Service) GetAdminHeadscale(w http.ResponseWriter, r *http.Request) {
 		// and the source is named, so «откуда это число» never has to be guessed.
 		"VersionPin":       pinState.Declared,
 		"VersionPinSource": pinSourceKey,
-		"FlashSuccess":     flashOK,
-		"FlashError":       flashErr,
+		// B543: the last OBSERVED change of the running version (from → to, when).
+		"VersionChanged":    versionChange.Changed,
+		"VersionChangeText": versionChangeText,
+		"VersionSeenAt":     versionChange.At,
+		"VersionSeenDate":   versionChange.Since,
+		"FlashSuccess":      flashOK,
+		"FlashError":        flashErr,
 	})
 }
 
@@ -399,11 +426,13 @@ func (s *Service) PostAdminHeadscaleServiceInstallHelper(w http.ResponseWriter, 
 		http.Redirect(w, r, "/admin/headscale?err="+url.QueryEscape(err.Error()), http.StatusFound)
 		return
 	}
+	// B543: re-measure the DOOR, not the return code. The installer used to report
+	// success from file existence, so a path unit that is present but NOT enabled (or
+	// that watches another directory) staged requests nobody ever fired.
+	after := headscale.CheckServiceHelper(ctx, v.Facts.Manager)
 	s.Backend.Audit(c.UserID, c.Username, "headscale.helper_installed",
-		"method="+res.Method+" armed="+boolWord(res.Armed))
-	if !res.Armed {
-		// The installer exited 0 but the helper is still not armed — the page must
-		// keep saying «кнопка недоступна», so the flash says so too.
+		"method="+res.Method+" verdict="+string(after.Verdict)+" detail="+after.Detail)
+	if !after.Healthy() {
 		http.Redirect(w, r, "/admin/headscale?err=service_helper_install_incomplete#service", http.StatusFound)
 		return
 	}

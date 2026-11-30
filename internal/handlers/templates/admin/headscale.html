@@ -67,6 +67,14 @@
   {{if .RestartBlock}}
   <div class="alert alert-warning" style="margin-top:12px">
     <i class="fa-solid fa-circle-info"></i> {{t .RestartBlock}}
+    {{/* B543 — WHICH piece of the native door is missing. «Помощник не установлен» used to
+         cover four different situations, three of them with the files present. */}}
+    {{if .HelperVerdictKey}}
+    <div style="margin-top:6px;font-size:12px">
+      {{t .HelperVerdictKey}}
+      {{if .HelperDetail}}<div style="color:var(--text-muted);font-size:11px;margin-top:2px"><code>{{.HelperDetail}}</code></div>{{end}}
+    </div>
+    {{end}}
     {{if .InstallKey}}<div style="margin-top:6px;font-size:12px">{{t .InstallKey}}</div>{{end}}
     {{if .CanInstall}}
     <form method="post" action="/admin/headscale/service/install-helper" style="margin-top:10px">
@@ -297,6 +305,18 @@
   {{if .Version.Mismatch}}
   <div class="alert alert-warning" style="margin-bottom:12px">
     <i class="fa-solid fa-triangle-exclamation"></i> {{t "headscale_admin.version_mismatch"}}
+  </div>
+  {{end}}
+  {{/* B543 — «обновление прошло не от skygate». The panel now remembers the last version the
+       daemon answered, so an upgrade done from a shell (or another tool) is visible instead of
+       wearing the same face as a version that never moved. */}}
+  {{if .VersionChanged}}
+  <div class="alert alert-info" style="margin-bottom:12px">
+    <i class="fa-solid fa-code-compare"></i> {{.VersionChangeText}}
+  </div>
+  {{else if .VersionSeenDate}}
+  <div style="color:var(--text-muted);font-size:12px;margin-bottom:10px">
+    {{tf "headscale_admin.version_seen_since" .VersionSeenDate}}
   </div>
   {{end}}
   <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px">
