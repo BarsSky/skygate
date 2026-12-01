@@ -707,9 +707,16 @@ func formatAlert(sc db.ExitNodeStateChange) string {
 	return fmt.Sprintf("🛰️ exit-node %s: %s → %s (%s)", sc.Hostname, sc.FromState, sc.ToState, ts)
 }
 
-// probeRelayUplinkFn is headscale.ProbeIPv6, injectable so the monitor's tests never
-// dial a VPS (the same pattern the route ladder uses for its runner).
-var probeRelayUplinkFn = headscale.ProbeIPv6
+// probeRelayUplinkEvidenceFn is headscale.ProbeIPv6Evidence, injectable so the monitor's
+// tests never dial a VPS (the same pattern the route ladder uses for its runner).
+//
+// B544: the monitor keeps the EVIDENCE, not just the verdict — «no» without the missing
+// piece is a shrug, while «no (reason nonat66)» is a fix.
+var probeRelayUplinkEvidenceFn = headscale.ProbeIPv6Evidence
+
+// The evidence key is shared with the page (headscale.UplinkEvidenceKey): global_settings
+// rather than a new column — the value is diagnostic text, it needs no index, and a
+// migration for a log line would cost more than it carries.
 
 // refreshUplinkVerdicts asks every ONLINE skygate-registered relay whether it can
 // actually route IPv6, stores the tri-state verdict in exit_servers.ipv6_uplink and
@@ -752,7 +759,8 @@ func (m *ExitNodeMonitor) refreshUplinkVerdicts(nodes []headscale.NodeView) map[
 			out[key] = stored
 			continue
 		}
-		verdict, perr := probeRelayUplinkFn(r.Hostname, sshInfo.Target, sshInfo.KeyPath)
+		ev, perr := probeRelayUplinkEvidenceFn(r.Hostname, sshInfo.Target, sshInfo.KeyPath)
+		verdict := ev.Verdict
 		if perr != nil {
 			// Unreadable ≠ "no". Keep what we knew; only a relay we never learned
 			// anything about stays Unknown (which never accuses it).
@@ -764,11 +772,20 @@ func (m *ExitNodeMonitor) refreshUplinkVerdicts(nodes []headscale.NodeView) map[
 				log.Printf("exit-node-monitor: B538 uplink probe for %s failed (%v) — verdict stays unknown (::/0 is not withdrawn on a guess)", r.Hostname, perr)
 			}
 		}
+		// B544: keep the evidence (which piece answered what) so /admin/exit-nodes can
+		// name the missing link without ssh-ing on every render.
+		if perr == nil {
+			if ev.Detail != "" {
+				if serr := db.SetGlobalSetting(m.DB.Current(), headscale.UplinkEvidenceKey(r.Hostname), ev.Detail); serr != nil {
+					log.Printf("exit-node-monitor: B544 store v6 evidence for %s: %v", r.Hostname, serr)
+				}
+			}
+		}
 		out[key] = verdict
 		if int(verdict) == r.IPv6Uplink {
 			continue
 		}
-		log.Printf("exit-node-monitor: B538 %s IPv6 uplink: %s → %s", r.Hostname, stored, verdict)
+		log.Printf("exit-node-monitor: B538/B544 %s IPv6 client path: %s → %s", r.Hostname, stored, ev.Describe())
 		if uerr := db.SetExitServerIPv6Uplink(m.DB.Current(), r.Hostname, int(verdict)); uerr != nil {
 			log.Printf("exit-node-monitor: B538 store uplink verdict for %s: %v", r.Hostname, uerr)
 		}

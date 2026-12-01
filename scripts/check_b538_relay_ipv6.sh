@@ -98,7 +98,7 @@ need internal/db/driver_sqlite.go '{86, "v0.86 (B538)' "F2 registered in the SQL
 need internal/db/driver_postgres.go '{86, "v0.86 (B538)' "F3 registered in the PostgreSQL chain"
 need internal/db/queries.go 'COALESCE(ipv6_uplink, -1)' "F4 the select reads it"
 need internal/db/exit_servers.go 'func SetExitServerIPv6Uplink(' "F5 a writer exists"
-need "$MON" 'probeRelayUplinkFn' "F6 the monitor owns the probe"
+System.String[]
 need "$MON" 'func (m *ExitNodeMonitor) refreshUplinkVerdicts(' "F7 the monitor refreshes verdicts"
 
 echo "== G. B273 ladder + page banner + i18n pair =="

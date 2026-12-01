@@ -29,6 +29,18 @@ type Health struct {
 	Masq int
 	// Forward is the number of ACCEPT rules in the FORWARD chain.
 	Forward int
+	// B544 — the IPv6 half. IPForward6 is `sysctl -n net.ipv6.conf.all.forwarding`
+	// ("?" when the probe did not print it, which an OLDER relay does), Masq6 counts
+	// MASQUERADE/SNAT rules in the ip6tables nat table and Forward6 the ACCEPTs in its
+	// FORWARD chain. -1 means "not reported", which the verdict treats as NOT MEASURED,
+	// never as broken.
+	IPForward6 string
+	Masq6      int
+	Forward6   int
+	// HasV6Addr reports a global (scope global) v6 address outside tailscale0 — the
+	// relay's own uplink. Without one the v6 findings are irrelevant (a v4-only relay
+	// is legal; B538 simply withholds ::/0 there).
+	HasV6Addr bool
 	// TailscaleUp reports that `tailscale status` answered at all.
 	TailscaleUp bool
 	// Err is a transport-level reason (ssh failed); empty on a successful read.
@@ -43,6 +55,11 @@ func BuildHealthScript() string {
 		"printf 'ip_forward=%s\\n' \"$(sysctl -n net.ipv4.ip_forward 2>/dev/null || echo '?')\"\n" +
 		"printf 'masq=%s\\n' \"$(iptables -t nat -S POSTROUTING 2>/dev/null | grep -c MASQUERADE || echo 0)\"\n" +
 		"printf 'forward=%s\\n' \"$(iptables -S FORWARD 2>/dev/null | grep -c 'ACCEPT' || echo 0)\"\n" +
+		// B544 — the IPv6 half, read-only like everything else here.
+		"printf 'ip6_forward=%s\\n' \"$(sysctl -n net.ipv6.conf.all.forwarding 2>/dev/null || echo '?')\"\n" +
+		"printf 'masq6=%s\\n' \"$(ip6tables -t nat -S POSTROUTING 2>/dev/null | grep -cE 'MASQUERADE|SNAT' || echo 0)\"\n" +
+		"printf 'forward6=%s\\n' \"$(ip6tables -S FORWARD 2>/dev/null | grep -c 'ACCEPT' || echo 0)\"\n" +
+		"if ip -6 -br addr show scope global 2>/dev/null | grep -v '^tailscale0' | grep -q .; then printf 'v6_addr=1\\n'; else printf 'v6_addr=0\\n'; fi\n" +
 		"if tailscale status >/dev/null 2>&1; then printf 'tailscale=up\\n'; else printf 'tailscale=down\\n'; fi\n" +
 		"printf 'HEALTH_DONE=1\\n'\n"
 }
@@ -50,7 +67,7 @@ func BuildHealthScript() string {
 // ParseHealth reads the `name=value` report. Pure; unknown lines are ignored so a
 // future probe can add facts without breaking an older panel.
 func ParseHealth(out string) Health {
-	h := Health{IPForward: "?"}
+	h := Health{IPForward: "?", IPForward6: "?", Masq6: -1, Forward6: -1}
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
 		k, v, ok := strings.Cut(line, "=")
@@ -64,6 +81,14 @@ func ParseHealth(out string) Health {
 			h.Masq, _ = strconv.Atoi(strings.TrimSpace(v))
 		case "forward":
 			h.Forward, _ = strconv.Atoi(strings.TrimSpace(v))
+		case "ip6_forward":
+			h.IPForward6 = strings.TrimSpace(v)
+		case "masq6":
+			h.Masq6, _ = strconv.Atoi(strings.TrimSpace(v))
+		case "forward6":
+			h.Forward6, _ = strconv.Atoi(strings.TrimSpace(v))
+		case "v6_addr":
+			h.HasV6Addr = strings.TrimSpace(v) == "1"
 		case "tailscale":
 			h.TailscaleUp = strings.TrimSpace(v) == "up"
 		}
@@ -84,6 +109,19 @@ func HealthVerdict(h Health) string {
 		return "на VPS нет MASQUERADE в nat/POSTROUTING — клиенты не выйдут наружу"
 	case h.Forward == 0:
 		return "на VPS нет ACCEPT в цепочке FORWARD — пакеты из tailnet отбрасываются"
+	// B544: the IPv6 path, judged only when the relay has a v6 uplink. A v4-only relay
+	// is a legal install (B538 then withholds ::/0) and must not be accused of a missing
+	// NAT66 it does not need.
+	case h.HasV6Addr:
+		if h.IPForward6 == "0" {
+			return "на VPS выключена пересылка IPv6 (net.ipv6.conf.all.forwarding=0) — v6-трафик клиентов не пойдёт дальше релея"
+		}
+		if h.Masq6 == 0 {
+			return "на VPS есть IPv6, но нет NAT66 (ip6tables -t nat POSTROUTING без MASQUERADE/SNAT) — пакеты уходят с tailnet-адресом fd7a:…, который провайдер отбрасывает: Instagram и другие v6-first приложения висят"
+		}
+		if h.Forward6 == 0 {
+			return "на VPS нет ACCEPT в ip6tables FORWARD — v6-пакеты из tailnet отбрасываются файрволом"
+		}
 	case !h.TailscaleUp:
 		return "на VPS не отвечает tailscale status — релей не поднят"
 	}
