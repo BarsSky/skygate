@@ -533,6 +533,22 @@ func (m *ExitNodeMonitor) computeSnapshot(n headscale.NodeView, now time.Time, u
 	}
 	v6BlackHole := advertisesV6Base && uplink == headscale.UplinkNo
 
+	// B545 (2026-12-01): ADVERTISING ::/0 THAT HEADSCALE NEVER APPROVED IS THE SAME
+	// PROMISE WITHOUT THE DELIVERY. headscale hands a client a route only when it is
+	// approved, so a relay that advertises ::/0 and is not approved routes NOBODY's
+	// IPv6 — while every page said "online". Live: the only relay with an approved
+	// ::/0 was the one with no global IPv6 at all (its probe answered noaddr, but its
+	// ::/0 was approved), and the three relays that really forward v6 were the ones
+	// whose ::/0 nobody had approved. Both halves are this block's subject.
+	approvedV6Base := false
+	for _, r := range n.ApprovedRoutes {
+		if strings.TrimSpace(r) == headscale.ExitV6BaseRoute {
+			approvedV6Base = true
+			break
+		}
+	}
+	v6Unapproved := advertisesV6Base && !approvedV6Base
+
 	var state string
 	switch {
 	case !online:
@@ -543,6 +559,11 @@ func (m *ExitNodeMonitor) computeSnapshot(n headscale.NodeView, now time.Time, u
 		// Same bucket as an unapproved default: from a client's point of view the
 		// relay is unusable for the family it promised. The page names the reason
 		// (B538 banner) so this does not read as "the relay is down".
+		state = "degraded"
+	case v6Unapproved:
+		// The host may be perfectly capable — the page names the fix (approve ::/0)
+		// — but until somebody approves it, no client receives the v6 default through
+		// this relay, which is exactly what a v6-first app (Instagram on 4G) notices.
 		state = "degraded"
 	case !hasTag:
 		state = "untagged"

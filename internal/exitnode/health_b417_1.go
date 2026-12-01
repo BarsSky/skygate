@@ -56,8 +56,12 @@ func BuildHealthScript() string {
 		"printf 'masq=%s\\n' \"$(iptables -t nat -S POSTROUTING 2>/dev/null | grep -c MASQUERADE || echo 0)\"\n" +
 		"printf 'forward=%s\\n' \"$(iptables -S FORWARD 2>/dev/null | grep -c 'ACCEPT' || echo 0)\"\n" +
 		// B544 — the IPv6 half, read-only like everything else here.
+		// B545: count MASQUERADE/SNAT in the WHOLE nat table, not only the direct rules of
+		// POSTROUTING — Tailscale's own SNAT lives in the `ts-postrouting` chain that
+		// POSTROUTING jumps to. Counting only the jump line reported «нет NAT66» on three
+		// relays that were translating real v6 traffic through that chain.
 		"printf 'ip6_forward=%s\\n' \"$(sysctl -n net.ipv6.conf.all.forwarding 2>/dev/null || echo '?')\"\n" +
-		"printf 'masq6=%s\\n' \"$(ip6tables -t nat -S POSTROUTING 2>/dev/null | grep -cE 'MASQUERADE|SNAT' || echo 0)\"\n" +
+		"printf 'masq6=%s\\n' \"$(ip6tables -t nat -S 2>/dev/null | grep -cE -- '-j (MASQUERADE|SNAT)' || echo 0)\"\n" +
 		"printf 'forward6=%s\\n' \"$(ip6tables -S FORWARD 2>/dev/null | grep -c 'ACCEPT' || echo 0)\"\n" +
 		"if ip -6 -br addr show scope global 2>/dev/null | grep -v '^tailscale0' | grep -q .; then printf 'v6_addr=1\\n'; else printf 'v6_addr=0\\n'; fi\n" +
 		"if tailscale status >/dev/null 2>&1; then printf 'tailscale=up\\n'; else printf 'tailscale=down\\n'; fi\n" +
