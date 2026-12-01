@@ -86,17 +86,15 @@
   {{/* B544 — WHICH link of the client path is missing, per relay. «Нет IPv6» alone sent
        the operator debugging phone-side (Instagram on 4G) while the relay was forwarding
        v6 with an unroutable ULA source and no NAT66. */}}
+  {{/* B544 — a LIST, not a table: B435.1 freezes the number of tables outside
+       .table-wrap/.card (a table here is clipped on a 360 px screen instead of scrolling),
+       and two mono spans per line read better on a phone anyway. */}}
   {{if .IPv6Evidence}}
-  <table style="margin-top:10px;font-size:12px;border-collapse:collapse">
-    <tbody>
-      {{range .IPv6Evidence}}
-      <tr>
-        <td style="padding:2px 10px 2px 0;white-space:nowrap"><code>{{.Host}}</code></td>
-        <td style="padding:2px 0;color:var(--text-muted)"><code>{{.Detail}}</code></td>
-      </tr>
-      {{end}}
-    </tbody>
-  </table>
+  <div style="margin-top:10px;font-size:12px">
+    {{range .IPv6Evidence}}
+    <div style="margin-top:2px"><code>{{.Host}}</code> <code style="color:var(--text-muted)">{{.Detail}}</code></div>
+    {{end}}
+  </div>
   <div style="margin-top:6px;color:var(--text-muted);font-size:12px">{{th "exit_nodes.health.no_ipv6_evidence_help"}}</div>
   {{end}}
 </div>
