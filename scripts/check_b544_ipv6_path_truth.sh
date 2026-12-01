@@ -69,8 +69,15 @@ grep -q 'const ClientPathProbeCommand = `sh -c' "$PROBE" \
   || A_MISS="${A_MISS}ClientPathProbeCommand is missing"$'\n'
 grep -q 'net.ipv6.conf.all.forwarding' "$PROBE" \
   || A_MISS="${A_MISS}the probe does not ask whether forwarding is on"$'\n'
-grep -q 'ip6tables -t nat -S POSTROUTING' "$PROBE" \
-  || A_MISS="${A_MISS}the probe does not look for a NAT66 rule"$'\n'
+# B545 renegotiated THIS row: it used to REQUIRE the narrow grep '... -S POSTROUTING', i.e.
+# it pinned the very defect that reported three working relays as «nonat66» (their NAT66
+# lives in Tailscale's ts-postrouting chain). The piece still exists — it is now read from
+# the whole nat table and judged in Go (chain reachability + tailnet source range), so the
+# assertion moved with it; the B545 contract guards the new judgement.
+grep -q 'ip6tables -t nat -S 2>/dev/null' "$PROBE" \
+  || A_MISS="${A_MISS}the probe does not read the ip6tables nat table"$'\n'
+grep -q 'SKYGATE_UPLINK_V6_NAT6=' "$PROBE" \
+  || A_MISS="${A_MISS}the probe does not ship the NAT66 rules (B545: a boolean cannot be checked for reachability and source)"$'\n'
 grep -q 'curl -6' "$PROBE" \
   || A_MISS="${A_MISS}the probe does not make a REAL v6 connection — «адрес есть» would still be the whole test"$'\n'
 grep -q 'dial=2' "$PROBE" \
@@ -140,9 +147,12 @@ else while IFS= read -r l; do [ -n "$l" ] && bad "D: $l"; done <<< "$D_MISS"; fi
 E_MISS=""
 grep -q 'headscale.UplinkEvidenceKey(r.Hostname)' "$PAGE" \
   || E_MISS="${E_MISS}the page does not read the stored evidence"$'\n'
-grep -q '"IPv6Evidence": ipv6Evidence' "$PAGE" \
-  || E_MISS="${E_MISS}the page data does not carry the evidence"$'\n'
-grep -q '{{range .IPv6Evidence}}' "$TPL" \
+# B545 renegotiated the page-data shape: the v6 facts moved into ONE `IPv6` value (three
+# different questions, one struct) so the assertion follows the evidence to its new home
+# instead of pinning a loose map key.
+grep -qE '"IPv6":\s+ipv6,' "$PAGE" \
+  || E_MISS="${E_MISS}the page data does not carry the v6 facts value"$'\n'
+grep -q '{{range .IPv6.Evidence}}' "$TPL" \
   || E_MISS="${E_MISS}the template does not render the evidence"$'\n'
 grep -q '{{.Detail}}' "$TPL" \
   || E_MISS="${E_MISS}the per-relay detail line is not rendered"$'\n'

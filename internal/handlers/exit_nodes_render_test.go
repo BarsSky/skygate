@@ -36,6 +36,24 @@ import (
 	"testing"
 )
 
+// stubIPv6Facts mirrors admin.ipv6Facts for the B545 blocks. The page always supplies
+// the real value; this stub exists so a template edit that needs another field fails in
+// the test with "can't evaluate field X" instead of on the live page (B539 lesson).
+type stubIPv6Facts struct {
+	NoCount         int
+	UnapprovedCount int
+	UnmeasuredCount int
+	Evidence        []stubIPv6EvidenceRow
+	UnapprovedHosts []string
+	UnmeasuredHosts []string
+}
+
+// stubIPv6EvidenceRow mirrors admin.ipv6EvidenceRow (the two fields the v6 banner prints).
+type stubIPv6EvidenceRow struct {
+	Host   string
+	Detail string
+}
+
 // stubExitNodeInfo mimics the live admin.ExitNodeInfo for the
 // fields the template reads in the SSH column. If a future
 // template edit accesses a field not on this stub, the test
@@ -77,6 +95,8 @@ type stubExitNodeInfo struct {
 	Tags                    []string
 	AdvertisesV4Default     bool
 	AdvertisesV6Default     bool
+	ApprovedV6Default       bool
+	ApprovedRoutesOK        bool
 	SyncStatus              string
 	Description             string
 	// B312: the relay's location and where it came from (manual/auto). The template
@@ -162,6 +182,7 @@ func TestExitNodesRendersB356_StalePrefBanner(t *testing.T) {
 		"Nodes":        []stubExitNodeInfo{},
 		"TotalCount":   0,
 		"HealthyCount": 0,
+		"IPv6":         stubIPv6Facts{},
 		"ControlURL":   "https://head.example.com",
 		"SSHKeyPath":   "/ssh-sync/id_ed25519",
 		"Page":         "admin/exit_nodes",
@@ -246,6 +267,7 @@ func TestExitNodesRendersB356_NoBannerWhenNothingIsStale(t *testing.T) {
 		"Nodes":           []stubExitNodeInfo{},
 		"TotalCount":      0,
 		"HealthyCount":    0,
+		"IPv6":            stubIPv6Facts{},
 		"ControlURL":      "https://head.example.com",
 		"SSHKeyPath":      "/ssh-sync/id_ed25519",
 		"Page":            "admin/exit_nodes",
@@ -287,6 +309,7 @@ func TestExitNodesRendersB81_ResolvedSSHTarget(t *testing.T) {
 		},
 		"TotalCount":   1,
 		"HealthyCount": 1,
+		"IPv6":         stubIPv6Facts{},
 		"ControlURL":   "https://head.example.com",
 		"SSHKeyPath":   "/ssh-sync/id_ed25519",
 		"Page":         "admin/exit_nodes",
@@ -337,6 +360,7 @@ func TestExitNodesRendersB292_SSHKeyWarning(t *testing.T) {
 		},
 		"TotalCount":   2,
 		"HealthyCount": 2,
+		"IPv6":         stubIPv6Facts{},
 		"ControlURL":   "https://head.example.com",
 		"SSHKeyPath":   "/var/lib/skygate/ssh/id_ed25519",
 		"Page":         "admin/exit_nodes",
@@ -386,6 +410,7 @@ func TestExitNodesRendersB81_OperatorOverrideWins(t *testing.T) {
 		},
 		"TotalCount":   1,
 		"HealthyCount": 1,
+		"IPv6":         stubIPv6Facts{},
 		"ControlURL":   "https://head.example.com",
 		"SSHKeyPath":   "/ssh-sync/id_ed25519",
 		"Page":         "admin/exit_nodes",
@@ -430,6 +455,7 @@ func TestExitNodesRendersB81_UseTailscaleIPButton(t *testing.T) {
 		},
 		"TotalCount":   1,
 		"HealthyCount": 1,
+		"IPv6":         stubIPv6Facts{},
 		"ControlURL":   "https://head.example.com",
 		"SSHKeyPath":   "/ssh-sync/id_ed25519",
 		"Page":         "admin/exit_nodes",
@@ -481,6 +507,7 @@ func TestExitNodesRendersB81_FormHelperText(t *testing.T) {
 		"Nodes":        []stubExitNodeInfo{},
 		"TotalCount":   0,
 		"HealthyCount": 0,
+		"IPv6":         stubIPv6Facts{},
 		"ControlURL":   "https://head.example.com",
 		"SSHKeyPath":   "/ssh-sync/id_ed25519",
 		"Page":         "admin/exit_nodes",
@@ -521,6 +548,7 @@ func TestExitNodesRendersB81_DisabledRowHidesButton(t *testing.T) {
 		},
 		"TotalCount":   1,
 		"HealthyCount": 0,
+		"IPv6":         stubIPv6Facts{},
 		"ControlURL":   "https://head.example.com",
 		"SSHKeyPath":   "/ssh-sync/id_ed25519",
 		"Page":         "admin/exit_nodes",

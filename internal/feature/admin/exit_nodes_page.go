@@ -278,13 +278,9 @@ func (s *Service) AdminExitNodes(w http.ResponseWriter, r *http.Request) {
 	// "Нет рабочих exit-узлов!" banner.
 	untaggedCount := 0
 	unapprovedCount := 0
-	// B538: relays whose probe positively answered "no IPv6 uplink". Counted from
-	// the exit_servers rows this page already loaded (IPv6Uplink is written by the
-	// exit-node monitor), so rendering costs no probe.
-	// B544: the v6 verdict counts and the per-relay evidence, in ONE helper — the page
-	// function is 429 lines and the B525 budget is the contract (this was split, not
-	// billed).
-	ipv6NoCount, ipv6Evidence := s.exitNodesIPv6Evidence(dbRows)
+	// B538/B544/B545: the v6 facts (no uplink / unapproved ::/0 / not measured) in one
+	// value; rendering costs no probe — the exit-node monitor owns it. See ipv6Facts.
+	ipv6 := s.exitNodesIPv6Facts(nodes, dbRows)
 	// scoredCount is how many rows actually carry a verdict (a
 	// health snapshot, or a live-derived state). The red
 	// zero-healthy banner is gated on it: a row in exit_servers
@@ -388,15 +384,10 @@ func (s *Service) AdminExitNodes(w http.ResponseWriter, r *http.Request) {
 		// "Нет рабочих exit-узлов!" banner.
 		"UntaggedCount":   untaggedCount,
 		"UnapprovedCount": unapprovedCount,
-		// B538 (2026-11-28): relays that positively have NO IPv6 uplink. The
-		// symptom they cause is NOT "the relay is down" — it is "one app on one
-		// device is broken": Meta/Instagram is IPv6-first, so a phone on a 5G
-		// network loses Instagram while every IPv4 app keeps working through the
-		// same relay. The banner names the count so the operator can stop looking
-		// for a client-side cause.
-		"IPv6NoCount":  ipv6NoCount,
-		"IPv6Evidence": ipv6Evidence,
-		"ScoredCount":  scoredCount,
+		// B538/B545: the three v6 sentences (no uplink / route not approved / not
+		// measured) — see ipv6Facts.
+		"IPv6":        ipv6,
+		"ScoredCount": scoredCount,
 		// B515.1: how many relays REPORT accepting routes (an active loop) and how
 		// many nobody has measured yet. The first is a page-level alarm; the second
 		// is deliberately not one — right after an upgrade every row is "not
@@ -456,23 +447,76 @@ type ipv6EvidenceRow struct {
 	Detail string
 }
 
-// exitNodesIPv6Evidence counts the relays whose probe answered "no IPv6" and collects the
-// per-relay evidence line the exit-node monitor stored (`addr/route/fwd/nat/fw6/dial`).
-//
-// B544: «нет IPv6» alone sent the operator to debug the phone while the relay was
-// forwarding v6 with an unroutable ULA source and no NAT66. Rendering costs no probe —
-// the monitor owns that (B538 F6).
-func (s *Service) exitNodesIPv6Evidence(rows []db.ExitServer) (int, []ipv6EvidenceRow) {
-	no := 0
-	var out []ipv6EvidenceRow
+// ipv6Facts is everything the page says about IPv6, in ONE value (B545). Before this,
+// each new fact was another page key (`IPv6NoCount`, `IPv6Evidence`, …) and the template
+// had to know which of them lived next to which banner; now the template reads
+// `.IPv6.…` and a missing fact is a compile-time field error rather than `<no value>`
+// in the middle of the page (the B539 lesson, applied to data instead of a formatter).
+type ipv6Facts struct {
+	// NoCount — the monitor's probe positively answered «no IPv6 uplink».
+	NoCount int
+	// UnapprovedCount — the relay advertises `::/0` and headscale never approved it,
+	// so no client receives the v6 default through it. The host is fine; the control
+	// plane is the blocker, which is why this is its own sentence and its own fix.
+	UnapprovedCount int
+	// UnmeasuredCount — the relay advertises `::/0` and NOTHING has been measured:
+	// no verdict and no evidence line. «Не измерено» must never read as healthy —
+	// that is how a v4-only relay stayed green while promising v6 it could not route.
+	UnmeasuredCount int
+	// Evidence — one line per relay the monitor measured.
+	Evidence        []ipv6EvidenceRow
+	UnapprovedHosts []string
+	UnmeasuredHosts []string
+}
+
+// exitNodesIPv6Facts loads the stored evidence (one small read per relay — the monitor
+// already wrote it) and hands the decision to buildIPv6Facts, which is pure.
+func (s *Service) exitNodesIPv6Facts(nodes []ExitNodeInfo, rows []db.ExitServer) ipv6Facts {
+	evidence := make(map[string]string, len(rows))
 	for _, r := range rows {
-		if r.IPv6Uplink == db.RelayIPv6No {
-			no++
-		}
 		detail, err := db.GetGlobalSetting(s.dbc(), headscale.UplinkEvidenceKey(r.Hostname), "")
 		if err == nil && detail != "" {
-			out = append(out, ipv6EvidenceRow{Host: r.Hostname, Detail: detail})
+			evidence[strings.ToLower(strings.TrimSpace(r.Hostname))] = detail
 		}
 	}
-	return no, out
+	return buildIPv6Facts(nodes, rows, evidence)
+}
+
+// buildIPv6Facts answers the three questions the page asks about IPv6 — «the host has
+// none», «the route is not approved», «nobody measured» — from the rows it already has.
+// Rendering costs no probe: the monitor owns that (B538 F6).
+func buildIPv6Facts(nodes []ExitNodeInfo, rows []db.ExitServer, evidence map[string]string) ipv6Facts {
+	var facts ipv6Facts
+	for _, r := range rows {
+		host := strings.ToLower(strings.TrimSpace(r.Hostname))
+		if r.IPv6Uplink == db.RelayIPv6No {
+			facts.NoCount++
+		}
+		if detail := strings.TrimSpace(evidence[host]); detail != "" {
+			facts.Evidence = append(facts.Evidence, ipv6EvidenceRow{Host: r.Hostname, Detail: detail})
+		}
+	}
+	verdictByHost := make(map[string]int, len(rows))
+	for _, r := range rows {
+		verdictByHost[strings.ToLower(strings.TrimSpace(r.Hostname))] = r.IPv6Uplink
+	}
+	for _, n := range nodes {
+		// A relay that does not advertise `::/0` promises nothing, so it has nothing to
+		// be judged on: no approval gap, and no «не измерено» noise for v4-only hosts.
+		if !n.AdvertisesV6Default {
+			continue
+		}
+		host := strings.ToLower(strings.TrimSpace(n.Hostname))
+		if !n.ApprovedV6Default {
+			facts.UnapprovedCount++
+			facts.UnapprovedHosts = append(facts.UnapprovedHosts, n.Hostname)
+		}
+		measured := verdictByHost[host] == db.RelayIPv6Yes || verdictByHost[host] == db.RelayIPv6No
+		measured = measured || strings.TrimSpace(evidence[host]) != ""
+		if !measured {
+			facts.UnmeasuredCount++
+			facts.UnmeasuredHosts = append(facts.UnmeasuredHosts, n.Hostname)
+		}
+	}
+	return facts
 }

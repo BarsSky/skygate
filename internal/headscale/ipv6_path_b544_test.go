@@ -110,7 +110,13 @@ func TestB544_UnknownNeverWithdrawsTheRoute(t *testing.T) {
 func TestB544_ProbeCommandAsksEveryPiece(t *testing.T) {
 	for _, want := range []string{
 		"net.ipv6.conf.all.forwarding",
-		"ip6tables -t nat -S POSTROUTING",
+		// B545 renegotiated this assertion: the nat table is now read WHOLE and judged in
+		// Go (chain reachability + source range), because grep-ing the direct rules of
+		// POSTROUTING reported «нет NAT66» on three relays that were translating real
+		// traffic through Tailscale's chained ts-postrouting rule. The piece is still
+		// asked for — its answer is just not a one-line grep any more.
+		"ip6tables -t nat -S 2>/dev/null",
+		"SKYGATE_UPLINK_V6_NAT6=",
 		"ip6tables -S FORWARD",
 		"curl -6",
 		"SKYGATE_UPLINK_V6_DETAIL",

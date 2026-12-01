@@ -78,10 +78,10 @@
      on it — which reads as "one app is broken", not "the relay is broken", and
      cost an evening of client-side debugging. Warning, not danger: IPv4 egress
      through this relay is fine. */}}
-{{if .IPv6NoCount}}
+{{if .IPv6.NoCount}}
 <div class="alert alert-warning" style="margin-bottom:16px">
   <i class="fa-solid fa-6"></i>
-  <strong>{{tf "exit_nodes.health.no_ipv6_banner" .IPv6NoCount}}</strong>
+  <strong>{{tf "exit_nodes.health.no_ipv6_banner" .IPv6.NoCount}}</strong>
   <p style="margin:8px 0 0 0;color:var(--text-muted);font-size:13px">{{th "exit_nodes.health.no_ipv6_banner_help"}}</p>
   {{/* B544 — WHICH link of the client path is missing, per relay. «Нет IPv6» alone sent
        the operator debugging phone-side (Instagram on 4G) while the relay was forwarding
@@ -89,14 +89,42 @@
   {{/* B544 — a LIST, not a table: B435.1 freezes the number of tables outside
        .table-wrap/.card (a table here is clipped on a 360 px screen instead of scrolling),
        and two mono spans per line read better on a phone anyway. */}}
-  {{if .IPv6Evidence}}
+  {{if .IPv6.Evidence}}
   <div style="margin-top:10px;font-size:12px">
-    {{range .IPv6Evidence}}
+    {{range .IPv6.Evidence}}
     <div style="margin-top:2px"><code>{{.Host}}</code> <code style="color:var(--text-muted)">{{.Detail}}</code></div>
     {{end}}
   </div>
   <div style="margin-top:6px;color:var(--text-muted);font-size:12px">{{th "exit_nodes.health.no_ipv6_evidence_help"}}</div>
   {{end}}
+</div>
+{{end}}
+
+{{/* B545 (2026-12-01): the relay advertises `::/0` and headscale never approved it, so
+     NO client receives the v6 default through it — while the page showed it green. This
+     is the mirror image of the banner above: there the HOST cannot route v6, here the
+     host can and the CONTROL PLANE does not hand the route out. Two different fixes, so
+     two different sentences. */}}
+{{if .IPv6.UnapprovedCount}}
+<div class="alert alert-warning" style="margin-bottom:16px">
+  <i class="fa-solid fa-6"></i>
+  <strong>{{tf "exit_nodes.health.v6_unapproved_banner" .IPv6.UnapprovedCount}}</strong>
+  <p style="margin:8px 0 0 0;color:var(--text-muted);font-size:13px">{{th "exit_nodes.health.v6_unapproved_banner_help"}}</p>
+  <div style="margin-top:6px;font-size:12px">{{range .IPv6.UnapprovedHosts}}<code style="margin-right:8px">{{.}}</code>{{end}}</div>
+</div>
+{{end}}
+
+{{/* B545: advertised, but nobody ever measured the path — no verdict, no evidence line.
+     Deliberately informational, not a warning: right after an upgrade every relay can be
+     unmeasured, and a red banner for that would teach the operator to ignore it. What it
+     must NOT do is read as healthy: a v4-only relay stayed green for weeks while its
+     `::/0` was a black hole. */}}
+{{if .IPv6.UnmeasuredCount}}
+<div class="alert alert-info" style="margin-bottom:16px">
+  <i class="fa-solid fa-circle-question"></i>
+  <strong>{{tf "exit_nodes.health.v6_unmeasured_banner" .IPv6.UnmeasuredCount}}</strong>
+  <p style="margin:8px 0 0 0;color:var(--text-muted);font-size:13px">{{th "exit_nodes.health.v6_unmeasured_banner_help"}}</p>
+  <div style="margin-top:6px;font-size:12px">{{range .IPv6.UnmeasuredHosts}}<code style="margin-right:8px">{{.}}</code>{{end}}</div>
 </div>
 {{end}}
 
@@ -591,6 +619,12 @@
         <span class="tag tag-danger" title="{{t "exit_nodes.health.not_approved_tip"}}">{{t "exit_nodes.health.not_approved"}}</span>
         {{end}}
         {{else}}<span style="color:var(--text-muted)">0</span>{{end}}
+        {{/* B545: `::/0` advertised but never approved — the relay promises a v6 default
+             that no client can use through it. A separate badge from «не одобрено» above,
+             which is about 0.0.0.0/0 and has a different fix (approve the v4 route). */}}
+        {{if and .AdvertisesV6Default (not .ApprovedV6Default)}}
+        <span class="tag tag-warning" title="{{t "exit_nodes.health.v6_not_approved_tip"}}">{{t "exit_nodes.health.v6_not_approved"}}</span>
+        {{end}}
       </td>
       <td>
         {{if .State}}

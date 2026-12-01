@@ -104,7 +104,9 @@ need "$MON" 'func (m *ExitNodeMonitor) refreshUplinkVerdicts(' "F7 the monitor r
 echo "== G. B273 ladder + page banner + i18n pair =="
 need "$MON" 'v6BlackHole := advertisesV6Base && uplink == headscale.UplinkNo' "G1 advertising ::/0 without IPv6 is detected"
 need "$MON" 'case v6BlackHole:' "G2 it is a named ladder branch"
-need "$PAGE" '"IPv6NoCount":' "G3 the page is given the count"
+# B545 renegotiated this row: the count moved into the single `IPv6` facts value (three
+# different v6 questions, one struct — see ipv6Facts), so the assertion follows it there.
+need "$PAGE" '"IPv6":' "G3 the page is given the count"
 need "$TPL" 'exit_nodes.health.no_ipv6_banner' "G4 the template renders the banner"
 need "$I18N" '"exit_nodes.health.no_ipv6_banner":' "G5 RU+EN banner key"
 need "$I18N" '"exit_nodes.health.no_ipv6_banner_help":' "G6 RU+EN help key"

@@ -25,22 +25,57 @@
 //	addr  — a global (scope global) address outside tailscale0
 //	route — a v6 default route
 //	fwd   — net.ipv6.conf.all.forwarding = 1
-//	nat   — MASQUERADE/SNAT in ip6tables nat/POSTROUTING
+//	nat   — a MASQUERADE/SNAT rule that POSTROUTING can reach and that covers the
+//	        tailnet ULA (B545: the rule may live in a chain POSTROUTING jumps to —
+//	        Tailscale's own `ts-postrouting` is where it normally lives)
 //	fw6   — an ACCEPT in the ip6tables FORWARD chain
 //	dial  — a REAL v6 connection from the relay (curl; 2 = curl missing = not measured)
 //
 // `no` names the first missing piece (`reason=nonat66` …). A probe that cannot run stays
 // `unknown`, which never withdraws `::/0` — the B538 rule: a guess must not change what
 // the relay advertises, only a measurement may.
+//
+// B545 (2026-12-01): the first version of the `nat` piece grepped ONLY the direct rules of
+// POSTROUTING, so three relays that route IPv6 perfectly (through Tailscale's chained SNAT)
+// were reported `nonat66` and shown as «degraded» while carrying traffic. The lesson is the
+// whole reason this file now ships RULES instead of a boolean: a negative measurement must
+// name the mechanism it looked for, and the mechanism is a chain graph plus a source range.
 package headscale
 
 import (
 	"fmt"
+	"net/netip"
 	"strings"
 )
 
 // UplinkProbeDetailMarker carries the per-piece evidence line.
 const UplinkProbeDetailMarker = "SKYGATE_UPLINK_V6_DETAIL"
+
+// UplinkNAT6Marker prefixes ONE MASQUERADE/SNAT rule the probe found in the
+// ip6tables nat table (B545).
+//
+// WHY THE RULES ARE SHIPPED INSTEAD OF A BOOLEAN. The B544 probe restricted its search to
+// the POSTROUTING chain — i.e. it demanded the rule directly in that chain. Tailscale
+// installs its own SNAT one jump deeper (`POSTROUTING → ts-postrouting → MASQUERADE -m mark 0x40000`), which is
+// the normal, working mechanism: the operator's relays carried real v6 traffic
+// through it (194K packets / 23 MB on one) while the probe called the path broken.
+// Whether a rule can carry the client's traffic is a question about CHAINS and
+// SOURCES, not about the one line a grep happened to look at, so the probe now
+// reports the rules and Go judges them.
+const UplinkNAT6Marker = "SKYGATE_UPLINK_V6_NAT6="
+
+// TailnetV6SourceCIDR is the range a Tailscale client's packet carries into the
+// exit node: the tailnet ULA, NOT the phone's carrier address. A NAT66 rule that
+// does not cover it cannot save the packet from the provider's BCP38 ingress
+// filter, so it must not count as NAT66 for the client path.
+const TailnetV6SourceCIDR = "fd7a:115c:a1e0::/48"
+
+// tailnetV6SourceAddr is one address inside TailnetV6SourceCIDR, used for the
+// prefix-containment test (netip.Prefix.Contains answers per address).
+var tailnetV6SourceAddr = netip.MustParseAddr("fd7a:115c:a1e0::1")
+
+// nat6Sources are the target names that perform source translation.
+var nat6Sources = map[string]bool{"MASQUERADE": true, "SNAT": true}
 
 // IPv6PathCheck is one measured piece of the client path.
 type IPv6PathCheck string
@@ -63,6 +98,11 @@ type UplinkEvidence struct {
 	Pieces map[IPv6PathCheck]int
 	// Detail is the probe's own evidence line, verbatim, for the page and the journal.
 	Detail string
+	// NAT6Rules are the MASQUERADE/SNAT rules found anywhere in the nat table
+	// (B545), verbatim. Pieces[PathNAT66] is decided from these by
+	// nat6CoversTailnet — a rule in a chain POSTROUTING never jumps to does not
+	// count, and neither does one whose source cannot cover the tailnet ULA.
+	NAT6Rules []string
 }
 
 // Missing returns the pieces that answered "no", in path order.
@@ -100,11 +140,16 @@ addr=0; route=0; fwd=0; nat=0; fw6=0; dial=2
 ip -6 -br addr show scope global 2>/dev/null | grep -v "^tailscale0" | grep -q . && addr=1
 ip -6 route show default 2>/dev/null | grep -q . && route=1
 [ "$(sysctl -n net.ipv6.conf.all.forwarding 2>/dev/null)" = "1" ] && fwd=1
-ip6tables -t nat -S POSTROUTING 2>/dev/null | grep -qE "MASQUERADE|SNAT" && nat=1
+nattable=$(ip6tables -t nat -S 2>/dev/null)
+if printf "%s\n" "$nattable" | grep -qE -- "-j (MASQUERADE|SNAT)([[:space:]]|$)"; then nat=1; fi
+if [ -n "$nattable" ]; then printf "%s\n" "$nattable" | sed "s/^/SKYGATE_UPLINK_V6_NAT6=/"; fi
 ip6tables -S FORWARD 2>/dev/null | grep -qE "ACCEPT|policy ACCEPT" && fw6=1
 if command -v curl >/dev/null 2>&1 && [ "$route" = "1" ]; then
   dial=0
-  curl -6 -sS -m 4 -o /dev/null "https://[2606:4700:4700::1111]/" 2>/dev/null && dial=1
+  curl -6 -sS -m 3 -o /dev/null "https://[2606:4700:4700::1111]/" 2>/dev/null && dial=1
+  if [ "$dial" = "0" ]; then
+    curl -6 -sS -m 3 -o /dev/null "https://one.one.one.one/" 2>/dev/null && dial=1
+  fi
 fi
 reason=""
 if [ "$addr" = "0" ]; then reason=noaddr
@@ -147,6 +192,13 @@ func ParseUplinkEvidence(out string) UplinkEvidence {
 					ev.Pieces[IPv6PathCheck(k)] = n
 				}
 			}
+		case strings.HasPrefix(line, UplinkNAT6Marker):
+			// B545: one rule per line, verbatim. Whether it can carry the client's
+			// traffic is decided below (chain reachability + source range), not by its
+			// presence here.
+			if rule := strings.TrimSpace(strings.TrimPrefix(line, UplinkNAT6Marker)); rule != "" {
+				ev.NAT6Rules = append(ev.NAT6Rules, rule)
+			}
 		case line == UplinkProbeMarker+"yes":
 			ev.Verdict = UplinkYes
 		case line == UplinkProbeMarker+"no" || strings.HasPrefix(line, UplinkProbeMarker+"no "):
@@ -157,7 +209,189 @@ func ParseUplinkEvidence(out string) UplinkEvidence {
 			ev.Verdict = UplinkUnknown
 		}
 	}
-	return ev
+	return ev.reconcileNAT6()
+}
+
+// reconcileNAT6 lets the MEASURED rules decide the `nat` piece (B545), then
+// re-derives the verdict from the final pieces so the verdict line and the
+// evidence can never disagree.
+//
+// The shell sets nat=1 as soon as ANY MASQUERADE/SNAT rule exists; here the
+// reachability and the source range decide. Only a rule this parser actually saw
+// may downgrade the piece — an empty list means the markers were lost (an ssh
+// banner, a truncated read), not that the table is empty, and «we could not read
+// it» must not turn into «there is no NAT66».
+func (e UplinkEvidence) reconcileNAT6() UplinkEvidence {
+	if e.Detail == "" {
+		return e
+	}
+	switch {
+	case nat6CoversTailnet(e.NAT6Rules):
+		e.Pieces[PathNAT66] = 1
+	case len(e.NAT6Rules) > 0 && e.Pieces[PathNAT66] == 1:
+		e.Pieces[PathNAT66] = 0
+	}
+	if !hasAllPathPieces(e.Pieces) {
+		return e
+	}
+	e.Verdict, e.Reason = verdictFromPieces(e.Pieces)
+	return e
+}
+
+// nat6CoversTailnet answers the operational question: does a source-translating
+// rule that POSTROUTING can actually reach cover the tailnet ULA?
+func nat6CoversTailnet(rules []string) bool {
+	for _, rule := range nat6ReachableFromPostrouting(rules) {
+		if nat6RuleCoversTailnet(rule) {
+			return true
+		}
+	}
+	return false
+}
+
+// nat6ReachableFromPostrouting keeps the MASQUERADE/SNAT rules whose chain is
+// reachable from POSTROUTING. A rule in a chain nobody jumps to translates
+// nothing, so it must not reassure anybody.
+func nat6ReachableFromPostrouting(rules []string) []string {
+	// chain -> chains it jumps to
+	jumps := map[string][]string{}
+	for _, rule := range rules {
+		fields := strings.Fields(rule)
+		chain, ok := ruleChain(fields)
+		if !ok {
+			continue
+		}
+		if target, ok := ruleJumpTarget(fields); ok && !nat6Sources[target] {
+			jumps[chain] = append(jumps[chain], target)
+		}
+	}
+	reachable := map[string]bool{"POSTROUTING": true}
+	queue := []string{"POSTROUTING"}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, next := range jumps[cur] {
+			if !reachable[next] {
+				reachable[next] = true
+				queue = append(queue, next)
+			}
+		}
+	}
+	var out []string
+	for _, rule := range rules {
+		fields := strings.Fields(rule)
+		chain, ok := ruleChain(fields)
+		if !ok || !reachable[chain] {
+			continue
+		}
+		if target, ok := ruleJumpTarget(fields); ok && nat6Sources[target] {
+			out = append(out, rule)
+		}
+	}
+	return out
+}
+
+// nat6RuleCoversTailnet reports whether one rule can translate the CLIENT's
+// source address. No `-s` (and no negative source) means "everything"; a prefix
+// or an address must actually contain the tailnet ULA.
+func nat6RuleCoversTailnet(rule string) bool {
+	src, ok := ruleSource(rule)
+	if !ok || src == "" {
+		return true
+	}
+	if strings.HasPrefix(src, "!") {
+		// `! -s fd7a:…` means "everything EXCEPT the tailnet" — the opposite of
+		// what the client path needs, however broad the rule is.
+		return false
+	}
+	if prefix, err := netip.ParsePrefix(src); err == nil {
+		return prefix.Contains(tailnetV6SourceAddr)
+	}
+	if addr, err := netip.ParseAddr(src); err == nil {
+		return addr == tailnetV6SourceAddr
+	}
+	return false
+}
+
+// ruleChain reads the chain a `-A` rule is attached to.
+func ruleChain(fields []string) (string, bool) {
+	if len(fields) >= 2 && fields[0] == "-A" {
+		return fields[1], true
+	}
+	return "", false
+}
+
+// ruleJumpTarget reads a rule's `-j`/`--jump` target.
+func ruleJumpTarget(fields []string) (string, bool) {
+	for i := 0; i+1 < len(fields); i++ {
+		if fields[i] == "-j" || fields[i] == "--jump" {
+			return fields[i+1], true
+		}
+	}
+	return "", false
+}
+
+// ruleSource reads a rule's `-s`/`--source`, marking a negated source with a
+// leading "!" so the caller cannot mistake it for a restriction to that range.
+func ruleSource(rule string) (string, bool) {
+	fields := strings.Fields(rule)
+	for i := 0; i < len(fields); i++ {
+		if fields[i] != "-s" && fields[i] != "--source" {
+			continue
+		}
+		negated := i > 0 && fields[i-1] == "!"
+		if i+1 >= len(fields) {
+			return "", false
+		}
+		value := fields[i+1]
+		if value == "!" {
+			// `-s ! <prefix>` is the older spelling of the negation.
+			if i+2 >= len(fields) {
+				return "", false
+			}
+			return "!" + fields[i+2], true
+		}
+		if negated {
+			return "!" + value, true
+		}
+		return value, true
+	}
+	return "", false
+}
+
+// hasAllPathPieces guards the recomputation: a truncated detail line must leave
+// the shell's verdict alone rather than invent failures for absent pieces.
+func hasAllPathPieces(p map[IPv6PathCheck]int) bool {
+	for _, k := range []IPv6PathCheck{PathAddr, PathRoute, PathForward, PathNAT66, PathForward6, PathDial} {
+		if _, ok := p[k]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// verdictFromPieces is the ONE decision ladder: first missing piece names the
+// reason; a missing curl (dial=2) with everything else in place is "unknown".
+func verdictFromPieces(p map[IPv6PathCheck]int) (UplinkVerdict, string) {
+	for _, step := range []struct {
+		piece  IPv6PathCheck
+		reason string
+	}{
+		{PathAddr, "noaddr"},
+		{PathRoute, "noroute"},
+		{PathForward, "noforwarding"},
+		{PathNAT66, "nonat66"},
+		{PathForward6, "noforward6"},
+		{PathDial, "nodial"},
+	} {
+		if p[step.piece] == 0 {
+			return UplinkNo, step.reason
+		}
+	}
+	if p[PathDial] == 2 {
+		return UplinkUnknown, ""
+	}
+	return UplinkYes, ""
 }
 
 // ProbeIPv6Evidence is ProbeIPv6 plus the evidence, for callers that keep it (the
