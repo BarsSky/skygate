@@ -62,8 +62,15 @@ grep -qF 'SKYGATE_UPLINK_V6_NAT6=' "$PROBE" \
 if grep -qF 'ip6tables -t nat -S POSTROUTING' "$PROBE"; then
   A_MISS="${A_MISS}the probe still greps ONLY the direct POSTROUTING rules — Tailscale's ts-postrouting rule is invisible to that"$'\n'
 fi
-grep -qF 'one.one.one.one' "$PROBE" \
-  || A_MISS="${A_MISS}the v6 dial has no second attempt (one 4s try produced a transient nodial on a working relay)"$'\n'
+# B546 renegotiated this row: the dial no longer tries a fixed second target but a set of
+# INDEPENDENT v6 networks (measured: an ~11-sample window failed every attempt at two
+# targets while others answered). The requirement — «do not accuse the relay on one
+# sample» — is stronger now, so the assertion follows it.
+grep -qF 'for u in' "$PROBE" \
+  || A_MISS="${A_MISS}the v6 dial has no independent-target loop (one fixed target's routing must not decide the verdict)"$'\n'
+for target in '2606:4700:4700::1111' '2001:4860:4860::8888' 'ipv6.google.com'; do
+  grep -qF "$target" "$PROBE" || A_MISS="${A_MISS}the v6 dial does not try ${target}"$'\n'
+done
 grep -qF 'const TailnetV6SourceCIDR = "fd7a:115c:a1e0::/48"' "$PROBE" \
   || A_MISS="${A_MISS}the tailnet source range is not declared — «any MASQUERADE» would count for traffic it cannot carry"$'\n'
 for forbidden in '-A POSTROUTING' '-I POSTROUTING' 'sysctl -w'; do

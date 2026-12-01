@@ -29,7 +29,9 @@
 //	        tailnet ULA (B545: the rule may live in a chain POSTROUTING jumps to —
 //	        Tailscale's own `ts-postrouting` is where it normally lives)
 //	fw6   — an ACCEPT in the ip6tables FORWARD chain
-//	dial  — a REAL v6 connection from the relay (curl; 2 = curl missing = not measured)
+//	dial  — a REAL v6 connection from the relay to ANY of three independent v6 networks
+//	        (curl; 2 = curl missing = not measured). One provider's routing must not decide
+//	        the verdict: measured live, one target failed for minutes while others answered.
 //
 // `no` names the first missing piece (`reason=nonat66` …). A probe that cannot run stays
 // `unknown`, which never withdraws `::/0` — the B538 rule: a guess must not change what
@@ -146,10 +148,9 @@ if [ -n "$nattable" ]; then printf "%s\n" "$nattable" | sed "s/^/SKYGATE_UPLINK_
 ip6tables -S FORWARD 2>/dev/null | grep -qE "ACCEPT|policy ACCEPT" && fw6=1
 if command -v curl >/dev/null 2>&1 && [ "$route" = "1" ]; then
   dial=0
-  curl -6 -sS -m 3 -o /dev/null "https://[2606:4700:4700::1111]/" 2>/dev/null && dial=1
-  if [ "$dial" = "0" ]; then
-    curl -6 -sS -m 3 -o /dev/null "https://one.one.one.one/" 2>/dev/null && dial=1
-  fi
+  for u in "https://[2606:4700:4700::1111]/" "https://[2001:4860:4860::8888]/" "https://ipv6.google.com/"; do
+    curl -6 -sS -m 3 -o /dev/null "$u" 2>/dev/null && { dial=1; break; }
+  done
 fi
 reason=""
 if [ "$addr" = "0" ]; then reason=noaddr

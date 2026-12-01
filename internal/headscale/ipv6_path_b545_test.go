@@ -145,15 +145,20 @@ func TestB545_MissingMarkersDoNotAccuse(t *testing.T) {
 
 // TestB545_DialRetryIsInTheCommand — one 4-second attempt at a bare-IP HTTPS endpoint gave
 // a transient `nodial` on a relay whose next three attempts succeeded. The probe must try
-// again (a second target with SNI) before accusing the host.
+// again before accusing the host.
+//
+// B546 widened the retry into a set of INDEPENDENT v6 networks: measured live on emilia, a
+// ~2-minute window failed every attempt at two targets (11 samples) while other networks
+// answered, and minutes later all targets were 5/5. One provider's routing must not decide
+// whether a relay is healthy.
 func TestB545_DialRetryIsInTheCommand(t *testing.T) {
-	if n := strings.Count(ClientPathProbeCommand, "curl -6"); n < 2 {
-		t.Errorf("the probe makes %d v6 attempts, want at least 2 (one transient failure must not accuse a relay)", n)
-	}
 	for _, want := range []string{
 		"ip6tables -t nat -S 2>/dev/null",
 		"SKYGATE_UPLINK_V6_NAT6=",
-		"one.one.one.one",
+		"for u in",
+		"2606:4700:4700::1111",
+		"2001:4860:4860::8888",
+		"ipv6.google.com",
 	} {
 		if !strings.Contains(ClientPathProbeCommand, want) {
 			t.Errorf("the probe does not contain %q", want)
