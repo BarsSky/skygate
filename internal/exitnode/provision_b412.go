@@ -55,6 +55,15 @@ import (
 // It matches headscale's default ip_prefix (and the tutorial on the page).
 const DefaultNATSourceCIDR = "100.64.0.0/10"
 
+// DefaultNAT6SourceCIDR is the tailnet IPv6 range (headscale's default ULA prefix).
+//
+// B544: an exit node receives the clients' packets with THIS source. It is a ULA, so it
+// is not routable upstream — without a NAT66 rule the packet leaves the relay with an
+// unroutable source and the provider's ingress filter (BCP38) drops it. That is the
+// mechanism behind «Instagram hangs on 4G»: every check said the relay "has IPv6", and
+// the v6 packets never came back.
+const DefaultNAT6SourceCIDR = "fd7a:115c:a1e0::/48"
+
 // PreauthTTL is how long the minted key stays valid. The whole point of the
 // flow is that the node joins within minutes; a key that outlives the attempt
 // would be a standing credential nobody watches.
@@ -338,6 +347,30 @@ func BuildProvisionScript(r Request, authKey string) string {
 		b.WriteString("    if netfilter-persistent save >/dev/null 2>&1; then say " + StageNAT + " persisted; else say " + StageNAT + " not-persisted; fi\n")
 		b.WriteString("  else\n")
 		b.WriteString("    say " + StageNAT + " not-persisted\n")
+		b.WriteString("  fi\n")
+		b.WriteString("fi\n\n")
+		// B544 — IPv6. The relay receives the clients' traffic with a TAILNET ULA
+		// source (fd7a:…), which is not routable upstream: without NAT66 the packet
+		// leaves with an unroutable source and the provider's ingress filter drops it.
+		// v4 NAT above is not enough, and this block is deliberately SEPARATE: it runs
+		// only when the host actually has a v6 uplink, and its absence is not a v4
+		// failure (a v4-only relay is legal — it must simply not advertise ::/0, B538).
+		b.WriteString("# --- IPv6 (B544): forwarding + NAT66 + FORWARD, only when a v6 uplink exists\n")
+		b.WriteString("EXT6_IF=$(ip -6 route show default 2>/dev/null | awk '/^default/ {print $5; exit}')\n")
+		b.WriteString("if [ -z \"$EXT6_IF\" ]; then\n")
+		b.WriteString("  say " + StageNAT + "6 skipped-no-v6-uplink\n")
+		b.WriteString("else\n")
+		b.WriteString("  if [ \"$(sysctl -n net.ipv6.conf.all.forwarding 2>/dev/null)\" != \"1\" ]; then\n")
+		b.WriteString("    sysctl -w net.ipv6.conf.all.forwarding=1 >/dev/null 2>&1 || fail " + StageNAT + " \"cannot enable net.ipv6.conf.all.forwarding (clients' v6 would not be routed)\"\n")
+		b.WriteString("  fi\n")
+		b.WriteString("  if ip6tables -t nat -C POSTROUTING -s " + shQuote(DefaultNAT6SourceCIDR) + " -o \"$EXT6_IF\" -j MASQUERADE 2>/dev/null; then\n")
+		b.WriteString("    say " + StageNAT + "6 present\n")
+		b.WriteString("  else\n")
+		b.WriteString("    ip6tables -t nat -A POSTROUTING -s " + shQuote(DefaultNAT6SourceCIDR) + " -o \"$EXT6_IF\" -j MASQUERADE || fail " + StageNAT + " \"NAT66 MASQUERADE rule was refused\"\n")
+		b.WriteString("    ip6tables -C FORWARD -i tailscale0 -o \"$EXT6_IF\" -j ACCEPT 2>/dev/null || ip6tables -A FORWARD -i tailscale0 -o \"$EXT6_IF\" -j ACCEPT || fail " + StageNAT + " \"v6 FORWARD rule was refused\"\n")
+		b.WriteString("    ip6tables -C FORWARD -i \"$EXT6_IF\" -o tailscale0 -m state --state RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || ip6tables -A FORWARD -i \"$EXT6_IF\" -o tailscale0 -m state --state RELATED,ESTABLISHED -j ACCEPT || fail " + StageNAT + " \"v6 FORWARD return rule was refused\"\n")
+		b.WriteString("    say " + StageNAT + "6 added\n")
+		b.WriteString("    if command -v netfilter-persistent >/dev/null 2>&1; then netfilter-persistent save >/dev/null 2>&1 || true; fi\n")
 		b.WriteString("  fi\n")
 		b.WriteString("fi\n\n")
 	} else {

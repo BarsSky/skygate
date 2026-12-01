@@ -1,5 +1,73 @@
 # Skygate release notes
 
+## v1.5.295 — B544: IPv6 через exit-узел — измеряется ПУТЬ клиента, а не наличие адреса
+
+**Date:** 2026-11-30 · **Base:** `v1.5.294` → this tag · **Compatibility:** без миграций; улики пробы
+хранятся в `global_settings` (`exit.v6_probe.<хост>`).
+
+### Запрос оператора
+
+> «Какие есть предложения по решению с маршрутизацией трафика ipv6? Сейчас инстаграмм на телефоне
+> грузит по мобильной сети с проблемами даже на 4g что может рубить трафик и чего не хватает?»
+
+### Механизм (измерен по коду)
+
+B538 спрашивал «есть ли у релея IPv6» и снимал `::/0` только при уверенном «нет». Это необходимо,
+но **недостаточно**. Пакет клиента приходит на exit-узел с **TAILNET-источником**
+(`fd7a:115c:a1e0::/48`), поэтому до выхода в интернет релею нужны:
+
+1. **пересылка IPv6** (`net.ipv6.conf.all.forwarding=1`);
+2. **NAT66** — ULA-адрес в интернете не маршрутизируется, и ingress-фильтр провайдера (BCP38) его
+   отбрасывает;
+3. **ACCEPT в `ip6tables FORWARD`** — на хосте с docker эта цепочка обычно `DROP`.
+
+`provision_b412` писал `net.ipv6.conf.all.forwarding=1` в sysctl-**файл** и применял его через
+`sysctl -p … || true` (без проверки), а правила NAT ставил **только для IPv4**. Итог: на релее,
+поднятом самой панелью, v6-пакеты молча умирали, пока **все** проверки говорили «у хоста есть IPv6».
+Это и есть «Instagram на 4G висит, YouTube и Telegram работают»: Meta v6-first и не откатывается
+быстро на чёрной дыре.
+
+### Что изменилось
+
+* **проба меряет путь по частям**: `addr` (глобальный адрес вне `tailscale0`), `route` (v6-маршрут
+  по умолчанию), **`fwd`** (пересылка), **`nat`** (MASQUERADE/SNAT в `ip6tables nat`), **`fw6`**
+  (ACCEPT в `ip6tables FORWARD`), **`dial`** (реальное v6-соединение с релея). `yes` — только когда
+  прошли все; `no` называет **первое недостающее звено** (`reason=nonat66`, `noforwarding`, `nofw6`,
+  `nodial`, `noaddr`, `noroute`); `unknown` (нет curl, ssh не ответил) **никогда не снимает** `::/0` —
+  правило B538 сохранено;
+* **провижининг ставит NAT66 и v6-FORWARD** (идемпотентно: `-C` перед `-A`), **проверяет** пересылку
+  вместо `|| true` и **пропускает v6-блок**, если у хоста нет v6-аплинка — v4-only релей легален;
+* **health-проба** (`B417.1`) спрашивает `ip6_forward`, `masq6`, `forward6`, `v6_addr` и обвиняет
+  только релей, **у которого v6 есть**; отсутствие v6 на релее — не дефект;
+* **монитор сохраняет улики** по каждому релею (`exit.v6_probe.<хост>`), а `/admin/exit-nodes`
+  показывает строку `addr=… route=… fwd=… nat=… fw6=… dial=…` под баннером — «нет IPv6» больше не
+  отправляет оператора отлаживать телефон.
+
+### Что сделать на уже установленном релее
+
+Однократно, от root (панель новых версий сделает это сама при провижининге):
+
+```sh
+EXT=$(ip -6 route show default | awk '/^default/ {print $5; exit}')
+ip6tables -t nat -C POSTROUTING -s 'fd7a:115c:a1e0::/48' -o "$EXT" -j MASQUERADE 2>/dev/null ||   ip6tables -t nat -A POSTROUTING -s 'fd7a:115c:a1e0::/48' -o "$EXT" -j MASQUERADE
+ip6tables -C FORWARD -i tailscale0 -o "$EXT" -j ACCEPT 2>/dev/null ||   ip6tables -A FORWARD -i tailscale0 -o "$EXT" -j ACCEPT
+ip6tables -C FORWARD -i "$EXT" -o tailscale0 -m state --state RELATED,ESTABLISHED -j ACCEPT 2>/dev/null ||   ip6tables -A FORWARD -i "$EXT" -o tailscale0 -m state --state RELATED,ESTABLISHED -j ACCEPT
+```
+
+### Контракты
+
+`scripts/check_b544_ipv6_path_truth.sh` (5 строк): A — шесть частей пути и «curl отсутствует ≠ нет
+v6»; B — правило B538 (unknown не снимает `::/0`) и имя недостающего звена; C — идемпотентный NAT66,
+v6-FORWARD, проверка forwarding, явный v4-only путь; D — health спрашивает v6 и обвиняет только
+релей с v6, остаётся read-only; E — улики на странице, хранение монитором, пары ключей RU+EN, тесты,
+каталог и индекс. Плюс `TestB544*` в `internal/headscale` и `internal/exitnode`.
+
+### Проверено
+
+* `check_b544`, diff-scoped gate (B544, B538, B417*, B451, B273, B525, B337, B330, B325) — зелёные;
+* `go build ./...`, `go vet ./...`, `gofmt` — чисто; `staticcheck` по фильтру B95 — 0 находок;
+* `go test` затронутых пакетов — зелёный.
+
 ## v1.5.294 — B543: нативная дверь перезапуска проверяется, а версия headscale — отслеживается
 
 **Date:** 2026-11-30 · **Base:** `v1.5.293` → this tag · **Compatibility:** без миграций; два новых

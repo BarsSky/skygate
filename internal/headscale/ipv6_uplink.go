@@ -68,16 +68,11 @@ const UplinkProbeCommand = `sh -c 'if ip -6 route show default 2>/dev/null | gre
 // ParseUplinkProbe reads the probe's answer. A missing marker is Unknown: an ssh
 // banner, a permission error or an empty read is not a statement about the host.
 func ParseUplinkProbe(out string) UplinkVerdict {
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		switch line {
-		case UplinkProbeMarker + "yes":
-			return UplinkYes
-		case UplinkProbeMarker + "no":
-			return UplinkNo
-		}
-	}
-	return UplinkUnknown
+	// B544: one parser, two returns — the evidence parser also accepts the older
+	// bare `yes`/`no` lines, so a relay probed by the previous release keeps working
+	// and a `no reason=…` line is not read as «unknown» (which would re-advertise
+	// ::/0 on a relay that just said no).
+	return ParseUplinkEvidence(out).Verdict
 }
 
 // uplinkProbeRunner is exec-for-probing, injectable so the transport tests do not
@@ -131,10 +126,9 @@ func ProbeIPv6(nodeHostname, sshTarget, sshKeyPath string) (UplinkVerdict, error
 	if problem := SSHKeyProblem(keyPath); problem != "" {
 		return UplinkUnknown, fmt.Errorf("probe IPv6(%s): %s — %s", nodeHostname, problem, SSHKeyFixHint(keyPath))
 	}
-	host, port := splitSSHTarget(target)
-	verdict, problem := probeRelayUplink(keyPath, host, port, "")
-	if problem != "" {
-		return UplinkUnknown, fmt.Errorf("probe IPv6(%s): %s", nodeHostname, problem)
-	}
-	return verdict, nil
+	// B544: the CLIENT-path probe (address + route + forwarding + NAT66 + FORWARD +
+	// a real dial) is the one implementation; this wrapper keeps the old signature for
+	// callers that only need the tri-state.
+	ev, err := ProbeIPv6Evidence(nodeHostname, sshTarget, sshKeyPath)
+	return ev.Verdict, err
 }

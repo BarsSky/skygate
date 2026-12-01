@@ -281,12 +281,10 @@ func (s *Service) AdminExitNodes(w http.ResponseWriter, r *http.Request) {
 	// B538: relays whose probe positively answered "no IPv6 uplink". Counted from
 	// the exit_servers rows this page already loaded (IPv6Uplink is written by the
 	// exit-node monitor), so rendering costs no probe.
-	ipv6NoCount := 0
-	for _, r := range dbRows {
-		if r.IPv6Uplink == db.RelayIPv6No {
-			ipv6NoCount++
-		}
-	}
+	// B544: the v6 verdict counts and the per-relay evidence, in ONE helper — the page
+	// function is 429 lines and the B525 budget is the contract (this was split, not
+	// billed).
+	ipv6NoCount, ipv6Evidence := s.exitNodesIPv6Evidence(dbRows)
 	// scoredCount is how many rows actually carry a verdict (a
 	// health snapshot, or a live-derived state). The red
 	// zero-healthy banner is gated on it: a row in exit_servers
@@ -396,8 +394,9 @@ func (s *Service) AdminExitNodes(w http.ResponseWriter, r *http.Request) {
 		// network loses Instagram while every IPv4 app keeps working through the
 		// same relay. The banner names the count so the operator can stop looking
 		// for a client-side cause.
-		"IPv6NoCount": ipv6NoCount,
-		"ScoredCount": scoredCount,
+		"IPv6NoCount":  ipv6NoCount,
+		"IPv6Evidence": ipv6Evidence,
+		"ScoredCount":  scoredCount,
 		// B515.1: how many relays REPORT accepting routes (an active loop) and how
 		// many nobody has measured yet. The first is a page-level alarm; the second
 		// is deliberately not one — right after an upgrade every row is "not
@@ -449,4 +448,31 @@ func (s *Service) AdminExitNodes(w http.ResponseWriter, r *http.Request) {
 		"HeadscalePinned":   headscalePinnedTag(s),
 		"HeadscaleHTMLURL":  headscaleHTMLURL(s),
 	})
+}
+
+// ipv6EvidenceRow is one relay's stored v6 evidence line.
+type ipv6EvidenceRow struct {
+	Host   string
+	Detail string
+}
+
+// exitNodesIPv6Evidence counts the relays whose probe answered "no IPv6" and collects the
+// per-relay evidence line the exit-node monitor stored (`addr/route/fwd/nat/fw6/dial`).
+//
+// B544: «нет IPv6» alone sent the operator to debug the phone while the relay was
+// forwarding v6 with an unroutable ULA source and no NAT66. Rendering costs no probe —
+// the monitor owns that (B538 F6).
+func (s *Service) exitNodesIPv6Evidence(rows []db.ExitServer) (int, []ipv6EvidenceRow) {
+	no := 0
+	var out []ipv6EvidenceRow
+	for _, r := range rows {
+		if r.IPv6Uplink == db.RelayIPv6No {
+			no++
+		}
+		detail, err := db.GetGlobalSetting(s.dbc(), headscale.UplinkEvidenceKey(r.Hostname), "")
+		if err == nil && detail != "" {
+			out = append(out, ipv6EvidenceRow{Host: r.Hostname, Detail: detail})
+		}
+	}
+	return no, out
 }
