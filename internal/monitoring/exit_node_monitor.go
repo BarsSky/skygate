@@ -770,11 +770,19 @@ func (m *ExitNodeMonitor) refreshUplinkVerdicts(nodes []headscale.NodeView) map[
 	}
 	for _, r := range rows {
 		key := strings.ToLower(strings.TrimSpace(r.Hostname))
-		stored := headscale.UplinkVerdict(r.IPv6Uplink)
+		// B546: the column and the verdict are two DIFFERENT tri-states. Reading the int
+		// straight into the headscale type (the pre-B546 code) shifted the scale by one:
+		// db 1 = yes read as headscale no. The translation is the only place they meet.
+		stored := relayUplinkFromDB(r.IPv6Uplink)
 		if !online[key] {
 			out[key] = stored
 			continue
 		}
+		// B546: the PREVIOUS sample is the last completed probe's evidence line (already
+		// stored for the page). It is read BEFORE this tick overwrites it, and it is what
+		// turns a single NO into a sample rather than a measurement.
+		prevDetail, _ := db.GetGlobalSetting(m.DB.Current(), headscale.UplinkEvidenceKey(r.Hostname), "")
+		prevSample := headscale.ParseUplinkEvidence(prevDetail).Verdict
 		sshInfo, serr := db.LookupExitServerSSH(m.DB.Current(), r.Hostname)
 		if serr != nil {
 			out[key] = stored
@@ -786,9 +794,6 @@ func (m *ExitNodeMonitor) refreshUplinkVerdicts(nodes []headscale.NodeView) map[
 			// Unreadable ≠ "no". Keep what we knew; only a relay we never learned
 			// anything about stays Unknown (which never accuses it).
 			verdict = stored
-			if stored == headscale.UplinkUnknown {
-				verdict = headscale.UplinkUnknown
-			}
 			if stored == headscale.UplinkUnknown {
 				log.Printf("exit-node-monitor: B538 uplink probe for %s failed (%v) — verdict stays unknown (::/0 is not withdrawn on a guess)", r.Hostname, perr)
 			}
@@ -802,12 +807,18 @@ func (m *ExitNodeMonitor) refreshUplinkVerdicts(nodes []headscale.NodeView) map[
 				}
 			}
 		}
-		out[key] = verdict
-		if int(verdict) == r.IPv6Uplink {
+		// B546: ONE NO is a sample; two in a row are the measurement. The COLUMN keeps the
+		// confirmed verdict, so the page's banner and the ladder read the same answer.
+		effective := effectiveUplinkVerdict(verdict, stored, prevSample)
+		if effective != verdict {
+			log.Printf("exit-node-monitor: B546 %s one NO sample held (stored verdict %s) — the next consecutive NO degrades it", r.Hostname, stored)
+		}
+		out[key] = effective
+		if relayUplinkToDB(effective) == r.IPv6Uplink {
 			continue
 		}
 		log.Printf("exit-node-monitor: B538/B544 %s IPv6 client path: %s → %s", r.Hostname, stored, ev.Describe())
-		if uerr := db.SetExitServerIPv6Uplink(m.DB.Current(), r.Hostname, int(verdict)); uerr != nil {
+		if uerr := db.SetExitServerIPv6Uplink(m.DB.Current(), r.Hostname, relayUplinkToDB(effective)); uerr != nil {
 			log.Printf("exit-node-monitor: B538 store uplink verdict for %s: %v", r.Hostname, uerr)
 		}
 	}
