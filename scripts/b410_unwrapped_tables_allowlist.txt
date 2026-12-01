@@ -15,7 +15,6 @@ admin/deploy.html
 admin/derp.html
 admin/derp_config.html
 admin/derp_dashboard.html
-admin/exit_nodes.html
 admin/exit_rules.html
 admin/exit_rules_cleanup.html
 admin/ha.html
