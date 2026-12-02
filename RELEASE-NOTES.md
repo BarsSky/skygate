@@ -1,5 +1,82 @@
 # Skygate release notes
 
+## v1.5.298 — B547: путь провайдера уже интерфейса — это измеряемый факт, а сломанный IPv6-путь не обещает ::/0
+
+**Date:** 2026-12-01 · **Base:** `v1.5.297` → this tag · **Compatibility:** без миграций. Новые
+релеи получают `tcp_mtu_probing=1` и MSS-clamp от провижининга; на уже установленных релеях
+команды ниже.
+
+### Запрос оператора
+
+> «почему постоянно скачет emilia с online до degraded?» и «на андроиде не только a71 такая
+> проблема».
+
+### Что измерено на emilia
+
+| Проверка | Результат |
+|---|---|
+| `ping -6 -s 1408` (1456 байт) | OK |
+| `ping -6 -s 1410` (1458 байт) | **FAIL** — граница ровно 1456 |
+| `ip -6 route get 2001:4860:4860::8888` | `... mtu 1456` |
+| `net.ipv4.tcp_mtu_probing` | **0** |
+| MSS-clamp в `mangle FORWARD` | отсутствует |
+| для сравнения: karolina | путь 1500, `tcp_mtu_probing=1` |
+
+Интерфейс заявляет MTU 1500, а путь провайдера — 1456: каждый полный сегмент отбрасывается
+аплинком, и только ICMPv6 «packet too big» может научить ядро. Когда этот ICMP теряется
+(rate-limit), TLS-хендшейк висит — отсюда окна `dial=0` и мигание вердикта. На телефоне это
+выглядит как «v6-приложения (Instagram) висят, IPv4 работает», потому что релей обещает
+`::/0`, которого не может отдать.
+
+Гипотеза «emilia закрыта напрямую для svyatoslava» **не подтвердилась**: с panel-хоста emilia
+пингуется и по публичному IPv6 (41 мс), и по IPv4, tailnet-путь — `direct`, sshd слушает и
+`[::]:22`; панель ходит по tailnet просто потому, что так записан `ssh_target`.
+
+### Что изменилось
+
+* **проба MTU** (read-only): MTU интерфейса, выученный PMTU для IPv6, `tcp_mtu_probing`,
+  наличие MSS-clamp в v4 и v6; факты хранятся в `global_settings` под ключом
+  `exit.mtu_probe.<хост>`;
+* **риск чёрной дыры** считается только при ВСЕХ трёх половинах: путь меньше интерфейса,
+  probing выключен, факты измерены; уменьшенный путь сам по себе не обвиняется;
+* **провижининг** пишет `net.ipv4.tcp_mtu_probing = 1` в `/etc/sysctl.d/99-skygate-exit.conf`
+  и ставит идемпотентный MSS-clamp (`-C` перед `-A`) для v4 и v6 в `mangle FORWARD`;
+* **`/admin/exit-nodes`** показывает баннер «Exit-узлов с риском чёрной дыры по MTU: N» с
+  именем релея и измеренной строкой (`iface=… ifmtu=1500 pmtu6=1456 probing=0 clamp4=0 clamp6=0`);
+* **подтверждённый вердикт IPv6 доходит до применения маршрутов**: sync читает
+  `exit_servers.ipv6_uplink` (B546: подтверждено двумя подряд NO) и применяет маршруты через
+  `SetAdvertisedRoutesWithVerdict` / `ApplyRoutesLocallyWithVerdict`; при подтверждённом NO
+  релей анонсирует только `0.0.0.0/0`, и клиенты падают на IPv4 вместо чёрной дыры в v6.
+  Неизмеренное («unknown») по-прежнему ничего не меняет — правило B538.
+
+### Что сделать на уже установленном релее (root, однократно)
+
+```sh
+sysctl -w net.ipv4.tcp_mtu_probing=1
+printf 'net.ipv4.tcp_mtu_probing = 1\n' > /etc/sysctl.d/99-skygate-mtu.conf
+sysctl -p /etc/sysctl.d/99-skygate-mtu.conf
+iptables  -t mangle -C FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null || iptables  -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+ip6tables -t mangle -C FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null || ip6tables -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+```
+
+Проверка: `sysctl net.ipv4.tcp_mtu_probing` → 1; на странице релеев исчезает баннер MTU-риска.
+
+### Контракты
+
+`scripts/check_b547_mtu_truth.sh` (6 строк): A — проба меряет MTU/PMTU/probing/clamp и остаётся
+read-only; B — правило риска требует все три половины; C — провижининг (sysctl + идемпотентные
+clamp v4/v6); D — подтверждённый вердикт доходит до обоих транспортов; E — баннер и имена
+релеев, пары ключей RU+EN; F — четыре файла тестов, регистрация, индекс. B293/B300/B514
+пересмотрены под новые формы вызовов (свойство — единственный путь применения и форсированный
+accept-routes — сохранено).
+
+### Проверено
+
+* `TestB547*` в `internal/headscale`, `internal/monitoring`, `internal/feature/admin` +
+  исполняющий рендер-тест баннера — зелёные;
+* `go build ./...`, `go vet ./...`, `gofmt`, `staticcheck` затронутых пакетов, `go test ./...` — чисто;
+* контракты B547/B546/B545/B544/B538/B293/B300/B514/B525/B337/B325/B436/B435.1/B410/B273 — зелёные.
+
 ## v1.5.297 — B546: вердикт IPv6 хранится на той же шкале, что читается, и один замер не меняет здоровье
 
 **Date:** 2026-12-01 · **Base:** `v1.5.296` → this tag · **Compatibility:** без миграций; колонка

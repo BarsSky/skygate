@@ -175,7 +175,8 @@ else
 fi
 
 # --- D: the B300 property survives --------------------------------------------
-ssh_total=$(( $(grep -cE '\.SetAdvertisedRoutes\(' "$SYNC" || true) + $(grep -cE '\.SetAdvertisedRoutes\(' "$LADDER" || true) ))
+# B547 renegotiated the pattern: the ladder calls SetAdvertisedRoutesWithVerdict.
+ssh_total=$(( $(grep -cE '\.SetAdvertisedRoutes(WithVerdict)?\(' "$SYNC" || true) + $(grep -cE '\.SetAdvertisedRoutes(WithVerdict)?\(' "$LADDER" || true) ))
 if [ "$ssh_total" -eq 1 ]; then
   ok "D1: exactly ONE SetAdvertisedRoutes call site (B300 property preserved with the optional hop)"
 else

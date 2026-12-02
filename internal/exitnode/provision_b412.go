@@ -293,8 +293,19 @@ func BuildProvisionScript(r Request, authKey string) string {
 	b.WriteString("if ! sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1; then\n")
 	b.WriteString("  fail " + StageSysctl + " \"cannot enable net.ipv4.ip_forward\"\n")
 	b.WriteString("fi\n")
-	b.WriteString("printf 'net.ipv4.ip_forward = 1\\nnet.ipv6.conf.all.forwarding = 1\\n' > /etc/sysctl.d/99-skygate-exit.conf\n")
+	b.WriteString("printf 'net.ipv4.ip_forward = 1\\nnet.ipv4.tcp_mtu_probing = 1\\nnet.ipv6.conf.all.forwarding = 1\\n' > /etc/sysctl.d/99-skygate-exit.conf\n")
 	b.WriteString("sysctl -p /etc/sysctl.d/99-skygate-exit.conf >/dev/null 2>&1 || true\n")
+	// B547 (2026-12-01): THE PATH MTU IS NOT THE INTERFACE MTU.
+	//
+	// Measured live on emilia: the provider's v6 path is 1456 bytes while enp0s3 says 1500
+	// and net.ipv4.tcp_mtu_probing was 0 — every full-size segment is dropped upstream and
+	// only an ICMPv6 «packet too big» can teach the kernel. When that PTB is rate-limited,
+	// the handshake stalls (and the exit-node verdict flaps). Probing lets the relay's OWN
+	// TCP recover; the clamp protects FORWARDED clients, whose MSS comes from THEIR path
+	// (a laptop behind a 1500-byte LAN has no idea the relay's uplink is 1456).
+	b.WriteString("# --- MSS clamp (B547: forwarding with the client's MSS black-holes large packets)\n")
+	b.WriteString("iptables -t mangle -C FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null || iptables -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null || true\n")
+	b.WriteString("ip6tables -t mangle -C FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null || ip6tables -t mangle -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null || true\n")
 	b.WriteString("say " + StageSysctl + " ok\n\n")
 
 	// --- tailscale presence

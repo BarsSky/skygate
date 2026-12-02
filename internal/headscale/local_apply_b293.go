@@ -232,18 +232,28 @@ func RoutesFallbackHint() string {
 // THIS host's tailscaled, walking the ladder. It returns the rung that worked and
 // that command's output.
 func (c *Client) ApplyRoutesLocally(routes []string, acceptRoutes int) (LocalTransport, string, error) {
+	return c.ApplyRoutesLocallyWithVerdict(routes, acceptRoutes, false)
+}
+
+// ApplyRoutesLocallyWithVerdict is ApplyRoutesLocally with the monitor's CONFIRMED IPv6
+// verdict (B547): when it is a confirmed NO, `::/0` is withheld even though this host
+// still has an address and a default route — see SetAdvertisedRoutesWithVerdict.
+func (c *Client) ApplyRoutesLocallyWithVerdict(routes []string, acceptRoutes int, withholdV6 bool) (LocalTransport, string, error) {
 	if len(routes) == 0 {
 		return LocalTransport{}, "", errors.New("refusing an empty route list (it would strip the exit-node base routes)")
 	}
 	// B538: this host IS the relay in this path, so the IPv6 question is answered
 	// locally. An unreadable answer keeps the pre-B538 behaviour (advertise ::/0).
 	uplink, uplinkProblem := probeLocalUplink()
-	if uplinkProblem != "" {
+	switch {
+	case withholdV6:
+		log.Printf("ApplyRoutesLocally: the monitor CONFIRMED a broken IPv6 path (two consecutive probes) — advertising 0.0.0.0/0 only, ::/0 withheld (B547)")
+	case uplinkProblem != "":
 		log.Printf("ApplyRoutesLocally: IPv6-uplink probe failed (%s) — assuming this host HAS IPv6 and advertising ::/0 as before (B538)", uplinkProblem)
-	} else if uplink == UplinkNo {
+	case uplink == UplinkNo:
 		log.Printf("ApplyRoutesLocally: this host reports NO IPv6 uplink — advertising 0.0.0.0/0 only, ::/0 withheld (B538)")
 	}
-	hasIPv6 := uplink.HasIPv6()
+	hasIPv6 := uplink.HasIPv6() && !withholdV6
 	args := BuildTailscaleSetArgs(routes, acceptRoutes, hasIPv6)
 	// The privileged applier consumes the FINAL route list (its own documented
 	// request example carries the base pair), so it gets the same capability-aware

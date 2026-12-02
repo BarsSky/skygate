@@ -109,7 +109,9 @@ else
 fi
 # B514: a relay must never accept routes (the accept-routes loop), so the local
 # transport is called with the FORCED tri-state, not the stored value.
-if grep -q 'hs.ApplyRoutesLocally(kept, relayAcceptRoutesSetting())' "$SYNC"; then
+# B547 renegotiated this row: the local apply now also carries the monitor's CONFIRMED
+# IPv6 verdict (withholdV6). The forced accept-routes value is still what is passed.
+if grep -q 'hs.ApplyRoutesLocallyWithVerdict(kept, relayAcceptRoutesSetting(), withholdV6)' "$SYNC"; then
   ok "B2: a local relay is configured by a LOCAL apply"
 else
   bad "B2: the sync still SSHes into a co-located relay"
@@ -120,7 +122,9 @@ fi
 # tailnet address, the operator's ssh_target and the node name in turn. The property
 # this contract protects is unchanged — a REMOTE relay is still configured over SSH,
 # and a co-located one is still not — so either call shape passes.
-if grep -q 'applyRoutesOverSSHLadder(hs, node, approveRoutes' "$SYNC" \
+# B547: the remote branch goes through the verdict-carrying ladder form.
+if grep -q 'applyRoutesOverSSHLadderVerdict(hs, node, approveRoutes' "$SYNC" \
+   || grep -q 'applyRoutesOverSSHLadder(hs, node, approveRoutes' "$SYNC" \
    || grep -q 'hs.SetAdvertisedRoutes(node, approveRoutes, lookupAcceptRoutes(node), sshTarget, sshKeyPath)' "$SYNC"; then
   ok "B3: remote relays keep the SSH transport (unchanged; B310 routes it through the probed ladder)"
 else

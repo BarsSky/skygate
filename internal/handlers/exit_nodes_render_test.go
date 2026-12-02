@@ -46,6 +46,16 @@ type stubIPv6Facts struct {
 	Evidence        []stubIPv6EvidenceRow
 	UnapprovedHosts []string
 	UnmeasuredHosts []string
+	// B547: the path-MTU facts and how many are the black-hole combination.
+	MTU          []stubMTURow
+	MTURiskCount int
+}
+
+// stubMTURow mirrors admin.mtuEvidenceRow (host, detail line, risk flag).
+type stubMTURow struct {
+	Host   string
+	Detail string
+	Risk   bool
 }
 
 // stubIPv6EvidenceRow mirrors admin.ipv6EvidenceRow (the two fields the v6 banner prints).

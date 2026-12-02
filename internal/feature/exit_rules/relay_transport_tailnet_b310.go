@@ -607,6 +607,13 @@ type sshLadderResult struct {
 // pre-B310 message named exactly one target, which is why "skygate is not on the
 // tailnet" was invisible for so long.
 func applyRoutesOverSSHLadder(hs *headscale.Client, node string, routes []string, acceptRoutes int, keyPath string, cands []RelayEndpoint, notes []string) sshLadderResult {
+	return applyRoutesOverSSHLadderVerdict(hs, node, routes, acceptRoutes, false, keyPath, cands, notes)
+}
+
+// applyRoutesOverSSHLadderVerdict is the B547 form: it carries the monitor's CONFIRMED
+// IPv6 verdict into the apply, so a relay whose v6 PATH is broken stops advertising
+// `::/0` even though it still has an address and a default route.
+func applyRoutesOverSSHLadderVerdict(hs *headscale.Client, node string, routes []string, acceptRoutes int, withholdV6 bool, keyPath string, cands []RelayEndpoint, notes []string) sshLadderResult {
 	res := sshLadderResult{Notes: notes}
 	if len(cands) == 0 {
 		res.Attempts = append(res.Attempts, "no usable transport is configured for this relay (no tailnet address, no ssh_target)")
@@ -626,7 +633,7 @@ func applyRoutesOverSSHLadder(hs *headscale.Client, node string, routes []string
 			}
 			continue
 		}
-		out, err := hs.SetAdvertisedRoutes(node, routes, acceptRoutes, ep.Target(), keyPath, ep.Jump)
+		out, err := hs.SetAdvertisedRoutesWithVerdict(node, routes, acceptRoutes, ep.Target(), keyPath, withholdV6, ep.Jump)
 		if err != nil {
 			res.Attempts = append(res.Attempts, ep.Label()+": "+err.Error())
 			log.Printf("exit-node sync(%s): %s answered but the routes could not be applied: %v — trying the next transport", node, ep.Label(), err)
