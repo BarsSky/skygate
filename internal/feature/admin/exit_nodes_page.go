@@ -447,6 +447,13 @@ type ipv6EvidenceRow struct {
 	Detail string
 }
 
+// mtuEvidenceRow is one relay's stored path-MTU line (B547).
+type mtuEvidenceRow struct {
+	Host   string
+	Detail string
+	Risk   bool
+}
+
 // ipv6Facts is everything the page says about IPv6, in ONE value (B545). Before this,
 // each new fact was another page key (`IPv6NoCount`, `IPv6Evidence`, …) and the template
 // had to know which of them lived next to which banner; now the template reads
@@ -467,25 +474,33 @@ type ipv6Facts struct {
 	Evidence        []ipv6EvidenceRow
 	UnapprovedHosts []string
 	UnmeasuredHosts []string
+	// MTU — the path-MTU facts per relay (B547), and how many of them are the
+	// «interface 1500 / path 1456 / probing off» combination that black-holes large
+	// packets. The facts explain a flapping verdict; they never replace one.
+	MTU          []mtuEvidenceRow
+	MTURiskCount int
 }
 
 // exitNodesIPv6Facts loads the stored evidence (one small read per relay — the monitor
 // already wrote it) and hands the decision to buildIPv6Facts, which is pure.
 func (s *Service) exitNodesIPv6Facts(nodes []ExitNodeInfo, rows []db.ExitServer) ipv6Facts {
 	evidence := make(map[string]string, len(rows))
+	mtuEvidence := make(map[string]string, len(rows))
 	for _, r := range rows {
-		detail, err := db.GetGlobalSetting(s.dbc(), headscale.UplinkEvidenceKey(r.Hostname), "")
-		if err == nil && detail != "" {
+		if detail, err := db.GetGlobalSetting(s.dbc(), headscale.UplinkEvidenceKey(r.Hostname), ""); err == nil && detail != "" {
 			evidence[strings.ToLower(strings.TrimSpace(r.Hostname))] = detail
 		}
+		if detail, err := db.GetGlobalSetting(s.dbc(), headscale.MTUEvidenceKey(r.Hostname), ""); err == nil && detail != "" {
+			mtuEvidence[strings.ToLower(strings.TrimSpace(r.Hostname))] = detail
+		}
 	}
-	return buildIPv6Facts(nodes, rows, evidence)
+	return buildIPv6Facts(nodes, rows, evidence, mtuEvidence)
 }
 
 // buildIPv6Facts answers the three questions the page asks about IPv6 — «the host has
-// none», «the route is not approved», «nobody measured» — from the rows it already has.
-// Rendering costs no probe: the monitor owns that (B538 F6).
-func buildIPv6Facts(nodes []ExitNodeInfo, rows []db.ExitServer, evidence map[string]string) ipv6Facts {
+// none», «the route is not approved», «nobody measured» — plus the B547 MTU facts, from
+// the rows it already has. Rendering costs no probe: the monitor owns that (B538 F6).
+func buildIPv6Facts(nodes []ExitNodeInfo, rows []db.ExitServer, evidence, mtuEvidence map[string]string) ipv6Facts {
 	var facts ipv6Facts
 	for _, r := range rows {
 		host := strings.ToLower(strings.TrimSpace(r.Hostname))
@@ -494,6 +509,20 @@ func buildIPv6Facts(nodes []ExitNodeInfo, rows []db.ExitServer, evidence map[str
 		}
 		if detail := strings.TrimSpace(evidence[host]); detail != "" {
 			facts.Evidence = append(facts.Evidence, ipv6EvidenceRow{Host: r.Hostname, Detail: detail})
+		}
+		if detail := strings.TrimSpace(mtuEvidence[host]); detail != "" {
+			// The monitor stores the probe's whole line (marker included); tolerate a
+			// marker-less value from an older write instead of parsing it as «unmeasured».
+			line := detail
+			if !strings.HasPrefix(line, headscale.MTUProbeMarker) {
+				line = headscale.MTUProbeMarker + " " + line
+			}
+			ev := headscale.ParseMTUEvidence(line)
+			risk := ev.BlackHoleRisk()
+			if risk {
+				facts.MTURiskCount++
+			}
+			facts.MTU = append(facts.MTU, mtuEvidenceRow{Host: r.Hostname, Detail: ev.Describe(), Risk: risk})
 		}
 	}
 	verdictByHost := make(map[string]int, len(rows))

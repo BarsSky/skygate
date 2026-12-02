@@ -128,6 +128,19 @@
 </div>
 {{end}}
 
+{{/* B547 (2026-12-01): the interface says 1500 bytes, the provider's path is smaller
+     (measured: 1456 on emilia) and the kernel's MTU probing is off — the relay sends
+     packets its own uplink drops, so handshakes stall and the v6 verdict flaps. The
+     facts, not a verdict: the state ladder is elsewhere. */}}
+{{if .IPv6.MTURiskCount}}
+<div class="alert alert-warning" style="margin-bottom:16px">
+  <i class="fa-solid fa-ruler-horizontal"></i>
+  <strong>{{tf "exit_nodes.health.mtu_risk_banner" .IPv6.MTURiskCount}}</strong>
+  <p style="margin:8px 0 0 0;color:var(--text-muted);font-size:13px">{{th "exit_nodes.health.mtu_risk_banner_help"}}</p>
+  <div style="margin-top:6px;font-size:12px">{{range .IPv6.MTU}}{{if .Risk}}<div style="margin-top:2px"><code>{{.Host}}</code> <code style="color:var(--text-muted)">{{.Detail}}</code></div>{{end}}{{end}}</div>
+</div>
+{{end}}
+
 {{/* B515.1 (2026-11-23): a relay that REPORTS accepting routes is an
      active loop — exit traffic arriving there is forwarded back into
      the tailnet instead of leaving through its own uplink. Measured

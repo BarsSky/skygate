@@ -735,6 +735,10 @@ func formatAlert(sc db.ExitNodeStateChange) string {
 // piece is a shrug, while «no (reason nonat66)» is a fix.
 var probeRelayUplinkEvidenceFn = headscale.ProbeIPv6Evidence
 
+// probeMTUFn is headscale.ProbeMTU (B547), injectable for the same reason: the tests must
+// not dial a VPS, and the path-MTU facts are a separate measurement from the v6 verdict.
+var probeMTUFn = headscale.ProbeMTU
+
 // The evidence key is shared with the page (headscale.UplinkEvidenceKey): global_settings
 // rather than a new column — the value is diagnostic text, it needs no index, and a
 // migration for a log line would cost more than it carries.
@@ -805,6 +809,23 @@ func (m *ExitNodeMonitor) refreshUplinkVerdicts(nodes []headscale.NodeView) map[
 				if serr := db.SetGlobalSetting(m.DB.Current(), headscale.UplinkEvidenceKey(r.Hostname), ev.Detail); serr != nil {
 					log.Printf("exit-node-monitor: B544 store v6 evidence for %s: %v", r.Hostname, serr)
 				}
+			}
+			// B547: the PATH MTU is a fact of its own — a relay can have a working v6 address
+			// and route while every packet above the path MTU disappears (emilia: 1456 vs
+			// 1500, probing off). Measured over the same transport, stored under its own key,
+			// and deliberately NOT part of the state ladder: it explains a flapping verdict,
+			// it does not replace one.
+			if mtuev, merr := probeMTUFn(r.Hostname, sshInfo.Target, sshInfo.KeyPath); merr == nil {
+				if mtuev.Detail != "" {
+					if serr := db.SetGlobalSetting(m.DB.Current(), headscale.MTUEvidenceKey(r.Hostname), mtuev.Detail); serr != nil {
+						log.Printf("exit-node-monitor: B547 store MTU evidence for %s: %v", r.Hostname, serr)
+					}
+				}
+				if mtuev.BlackHoleRisk() {
+					log.Printf("exit-node-monitor: B547 %s path MTU %d < interface MTU %d and tcp_mtu_probing=%s — packets above %d may be black-holed (B544/B546 verdicts will flap until this is fixed)", r.Hostname, mtuev.PMTU6, mtuev.IFMTU, mtuev.Probing, mtuev.PMTU6)
+				}
+			} else if merr != nil {
+				log.Printf("exit-node-monitor: B547 MTU probe for %s failed (%v) — leaving the stored evidence alone", r.Hostname, merr)
 			}
 		}
 		// B546: ONE NO is a sample; two in a row are the measurement. The COLUMN keeps the

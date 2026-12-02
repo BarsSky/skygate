@@ -588,6 +588,17 @@ func (o relayApplyOutcome) resultLabel() string {
 func applyRoutesToRelay(hs *headscale.Client, d *sql.DB, lookupAcceptRoutes func(string) int, defaultKeyPath, node string, approveRoutes []string) relayApplyOutcome {
 	out := relayApplyOutcome{Label: "ssh=ok"}
 
+	// B547 (2026-12-01): the monitor's CONFIRMED verdict (B546: two consecutive probes)
+	// decides whether this relay may promise `::/0`. The relay's own address+route answer
+	// cannot see a broken PATH — emilia has both and still black-holes every v6 packet
+	// above its 1456-byte path MTU — and a v6 default that cannot work is what makes
+	// v6-first apps (Instagram on a phone) hang while IPv4 keeps working. Unknown (the
+	// monitor never measured) changes nothing, exactly as B538 requires.
+	withholdV6 := db.ExitServerIPv6Uplink(d, node) == db.RelayIPv6No
+	if withholdV6 {
+		log.Printf("exit-node sync(%s): the monitor CONFIRMED a broken IPv6 path (two consecutive probes) — ::/0 will be withheld from the advertisement (B547)", node)
+	}
+
 	placement := headscale.DetectRelayPlacement(liveExitNodeIPs(hs, node))
 	out.Evidence = placement.Evidence
 	if placement.Local {
@@ -599,7 +610,7 @@ func applyRoutesToRelay(hs *headscale.Client, d *sql.DB, lookupAcceptRoutes func
 			log.Printf("exit-node sync(%s): local relay is INSIDE %v — NOT advertising those (a co-located relay advertising its own network loops the host's own traffic; docs/networking.md, L-45)", node, skipped)
 			out.Note = fmt.Sprintf(" self_subnet_skipped=%s", strings.Join(skipped, ","))
 		}
-		transport, cmdOut, applyErr := hs.ApplyRoutesLocally(kept, relayAcceptRoutesSetting()) // B514: a relay never accepts routes
+		transport, cmdOut, applyErr := hs.ApplyRoutesLocallyWithVerdict(kept, relayAcceptRoutesSetting(), withholdV6) // B514/B547: a relay never accepts routes
 		out.Local = true
 		out.Via = "local"
 		out.Endpoint = "local (" + transport.Name + ")"
@@ -686,7 +697,7 @@ func applyRoutesToRelay(hs *headscale.Client, d *sql.DB, lookupAcceptRoutes func
 		var jumpNotes []string
 		cands, jumpNotes = appendJumpCandidates(d, hs, cfg, node, cands)
 		notes = append(notes, jumpNotes...)
-		ladder := applyRoutesOverSSHLadder(hs, node, approveRoutes, relayAcceptRoutesSetting(), sshKeyPath, cands, notes) // B514
+		ladder := applyRoutesOverSSHLadderVerdict(hs, node, approveRoutes, relayAcceptRoutesSetting(), withholdV6, sshKeyPath, cands, notes) // B514/B547
 		// B515.1: what the relay answered about its own RouteAll preference, read back
 		// by the ladder over the endpoint that just worked. Empty means "not measured"
 		// and is recorded as such — never as "false".

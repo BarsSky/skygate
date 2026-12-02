@@ -117,7 +117,8 @@ if grep -q 'func applyRoutesOverSSHLadder(' "$LADDER" && grep -qE 'ProbeRelayEnd
 else
   bad "B1: the ladder does not probe its candidates"
 fi
-calls=$(grep -cE '\.SetAdvertisedRoutes\(' "$LADDER" || true)
+# B547 renegotiated the pattern: the ladder calls SetAdvertisedRoutesWithVerdict.
+calls=$(grep -cE '\.SetAdvertisedRoutes(WithVerdict)?\(' "$LADDER" || true)
 if [ "${calls:-0}" -eq 1 ]; then
   ok "B2: exactly one SetAdvertisedRoutes call site (B300's single-tail property holds)"
 else

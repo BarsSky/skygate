@@ -38,13 +38,15 @@ case "$(cat "$HELP")" in
     ok "A1: the relay tri-state is forced to -1 (--accept-routes=false)" ;;
   *) bad "A1: no forced relay tri-state" ;;
 esac
+# B547 renegotiated A2/A3: the calls now also carry the confirmed IPv6 verdict
+# (withholdV6); the FORCED accept-routes value is unchanged.
 case "$(cat "$SYNC")" in
-  *'ApplyRoutesLocally(kept, relayAcceptRoutesSetting())'*)
+  *'ApplyRoutesLocallyWithVerdict(kept, relayAcceptRoutesSetting(), withholdV6)'*)
     ok "A2: the local transport passes the forced value" ;;
   *) bad "A2: the local transport still passes the stored value" ;;
 esac
 case "$(cat "$SYNC")" in
-  *'applyRoutesOverSSHLadder(hs, node, approveRoutes, relayAcceptRoutesSetting()'*)
+  *'applyRoutesOverSSHLadderVerdict(hs, node, approveRoutes, relayAcceptRoutesSetting(), withholdV6'*)
     ok "A3: the SSH transport passes the forced value" ;;
   *) bad "A3: the SSH transport still passes the stored value" ;;
 esac

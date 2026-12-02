@@ -72,9 +72,11 @@ ssh_calls=$(grep -cE '\.SetAdvertisedRoutes\(' "$SYNC" || true)
 # used in turn). The property is unchanged — exactly ONE place in the project calls
 # the SSH transport — so the count now spans the tail plus the ladder file, and a
 # second copy anywhere still fails.
+# B547 renegotiated the pattern: the ladder now calls the verdict-carrying form
+# (SetAdvertisedRoutesWithVerdict), so both names must count toward the single call site.
 LADDER=internal/feature/exit_rules/relay_transport_tailnet_b310.go
 ladder_calls=0
-[ -f "$LADDER" ] && ladder_calls=$(grep -cE '\.SetAdvertisedRoutes\(' "$LADDER" || true)
+[ -f "$LADDER" ] && ladder_calls=$(grep -cE '\.SetAdvertisedRoutes(WithVerdict)?\(' "$LADDER" || true)
 ssh_total=$(( ${ssh_calls:-0} + ${ladder_calls:-0} ))
 if [ "$ssh_total" -eq 1 ]; then
   ok "A2: exactly ONE SetAdvertisedRoutes call site (the shared tail + the B310 ladder) — a second copy is how the two paths drifted"
@@ -112,7 +114,8 @@ else
 fi
 # B514: the relay's accept-routes is forced to false (a relay must never accept the
 # routes it advertises), so the call site carries the forced tri-state.
-if grep -q 'hs.ApplyRoutesLocally(kept, relayAcceptRoutesSetting())' "$SYNC"; then
+# B547 renegotiated this row: the local apply now also carries the confirmed IPv6 verdict.
+if grep -q 'hs.ApplyRoutesLocallyWithVerdict(kept, relayAcceptRoutesSetting(), withholdV6)' "$SYNC"; then
   ok "B2: a local relay is applied through the privilege ladder (direct → sudo → helper)"
 else
   bad "B2: the local transport is missing from the tail"

@@ -335,7 +335,25 @@ func (c *Client) ApproveRoutesForNodeID(nodeID int64, routes []string) (int, err
 // same tailnet usually has one, and one extra hop restores management instead
 // of leaving the relay permanently unconfigurable. Empty means a direct
 // connection, which is what every pre-B353 caller gets.
+// B547 (2026-12-01): SetAdvertisedRoutes keeps its shape for every caller that has no
+// verdict to offer; the monitor's CONFIRMED IPv6 verdict is passed through the
+// ...WithVerdict form by the exit-node sync.
 func (c *Client) SetAdvertisedRoutes(nodeHostname string, routes []string, acceptRoutes int, sshTarget, sshKeyPath string, jump ...string) (string, error) {
+	return c.SetAdvertisedRoutesWithVerdict(nodeHostname, routes, acceptRoutes, sshTarget, sshKeyPath, false, jump...)
+}
+
+// SetAdvertisedRoutesWithVerdict is SetAdvertisedRoutes with one extra input: whether the
+// exit-node monitor has CONFIRMED (two consecutive probes, B546) that this relay cannot
+// carry IPv6.
+//
+// WHY THE SOFT PROBE IS NOT ENOUGH. `probeRelayUplink` answers «does the host have a
+// global v6 address and a default route» — the host-level question B538 needed. It cannot
+// see a broken PATH: emilia has both, and its provider drops every packet above the
+// 1456-byte path MTU, so the v6 default it advertises black-holes every client's IPv6
+// (measured: a ~2-minute window in which every TLS dial failed). Withholding `::/0` from
+// such a relay makes v6-first apps (Meta/Instagram on a phone) fall back to IPv4 instead
+// of dying inside the tunnel — the exact symptom the operator reported.
+func (c *Client) SetAdvertisedRoutesWithVerdict(nodeHostname string, routes []string, acceptRoutes int, sshTarget, sshKeyPath string, withholdV6 bool, jump ...string) (string, error) {
 	if len(routes) == 0 {
 		return "", fmt.Errorf("empty routes list")
 	}
@@ -425,7 +443,15 @@ func (c *Client) SetAdvertisedRoutes(nodeHostname string, routes []string, accep
 	probeHost, probePort := splitSSHTarget(target)
 	uplink, uplinkProblem := probeRelayUplink(keyPath, probeHost, probePort, jumpTarget)
 	hasIPv6 := uplink.HasIPv6()
+	if withholdV6 {
+		// B547: the CONFIRMED verdict (B546: two consecutive monitor probes) outranks the
+		// soft address+route answer — that answer is exactly what a relay with a broken
+		// path still returns. See SetAdvertisedRoutesWithVerdict for the incident.
+		hasIPv6 = false
+	}
 	switch {
+	case withholdV6:
+		log.Printf("SetAdvertisedRoutes(%s): the monitor CONFIRMED a broken IPv6 path (two consecutive probes) — advertising 0.0.0.0/0 only, ::/0 withheld so clients fall back to IPv4 instead of black-holing v6-first apps (B547)", nodeHostname)
 	case uplinkProblem != "":
 		log.Printf("SetAdvertisedRoutes(%s): IPv6-uplink probe failed (%s) — assuming the relay HAS IPv6 and advertising ::/0 as before (B538)", nodeHostname, uplinkProblem)
 	case uplink == UplinkNo:

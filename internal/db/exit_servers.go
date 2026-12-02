@@ -543,6 +543,24 @@ func SetExitServerIPv6Uplink(d dbExec, hostname string, verdict int) error {
 	return nil
 }
 
+// ExitServerIPv6Uplink reads the stored tri-state verdict for a relay (B547).
+//
+// It returns RelayIPv6Unknown for a missing row AND for any read error, because every
+// caller uses the value to DECIDE something about a relay (withhold `::/0` or not), and
+// "we know nothing" must mean "change nothing" — the same rule the monitor applies to its
+// probe results. The B546 row holds the CONFIRMED verdict (two consecutive NOs), so a
+// caller may treat RelayIPv6No as a measurement rather than a single sample.
+func ExitServerIPv6Uplink(d *sql.DB, hostname string) int {
+	if d == nil {
+		return RelayIPv6Unknown
+	}
+	var v int
+	if err := d.QueryRow(`SELECT ipv6_uplink FROM exit_servers WHERE hostname = $1`, hostname).Scan(&v); err != nil {
+		return RelayIPv6Unknown
+	}
+	return v
+}
+
 // GetExitServerHostname returns the hostname for a given node_id
 // (empty string + nil error when the row doesn't exist). Used by
 // the B140 handler for the audit log message: we want to log the

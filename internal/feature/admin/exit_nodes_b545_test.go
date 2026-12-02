@@ -39,7 +39,7 @@ func TestB545_IPv6FactsThreeQuestions(t *testing.T) {
 	evidence := map[string]string{
 		"aisha": "SKYGATE_UPLINK_V6_DETAIL addr=0 route=0 fwd=1 nat=0 fw6=1 dial=2",
 	}
-	facts := buildIPv6Facts(nodes, rows, evidence)
+	facts := buildIPv6Facts(nodes, rows, evidence, nil)
 
 	if facts.NoCount != 1 {
 		t.Errorf("NoCount = %d, want 1 (aisha)", facts.NoCount)
@@ -70,7 +70,7 @@ func TestB545_MeasuredRelayIsNotUnmeasured(t *testing.T) {
 		{Hostname: "evidence-only", AdvertisesV6Default: true, ApprovedV6Default: true},
 	}
 	evidence := map[string]string{"evidence-only": "SKYGATE_UPLINK_V6_DETAIL addr=1 route=1 fwd=1 nat=1 fw6=1 dial=2"}
-	facts := buildIPv6Facts(nodes, rows, evidence)
+	facts := buildIPv6Facts(nodes, rows, evidence, nil)
 	if facts.UnmeasuredCount != 0 {
 		t.Errorf("UnmeasuredCount = %d %v, want 0 — both relays were measured", facts.UnmeasuredCount, facts.UnmeasuredHosts)
 	}
@@ -85,7 +85,7 @@ func TestB545_MeasuredRelayIsNotUnmeasured(t *testing.T) {
 func TestB545_HostnameMatchingIsCaseInsensitive(t *testing.T) {
 	rows := []db.ExitServer{{Hostname: "Karolina", IPv6Uplink: db.RelayIPv6Yes}}
 	nodes := []ExitNodeInfo{{Hostname: "karolina", AdvertisesV6Default: true, ApprovedV6Default: true}}
-	facts := buildIPv6Facts(nodes, rows, nil)
+	facts := buildIPv6Facts(nodes, rows, nil, nil)
 	if facts.UnmeasuredCount != 0 {
 		t.Errorf("UnmeasuredCount = %d, want 0 — the same host, two spellings", facts.UnmeasuredCount)
 	}
