@@ -139,6 +139,8 @@ fi
 # --- D: the VERDICT is a window, not a sample ---------------------------------------
 # The half B548 exists for: a 5-minute tick samples a bursty uplink at random, so B546's «two in
 # a row» was reached routinely and the row kept alternating (the operator: «постоянно скачет»).
+# The refinement inside the same block: HOW LONG a run must be depends on WHAT is missing — a
+# missing address/route is a capability fact (two samples), availability is judged over the hour.
 WINDOW=internal/monitoring/exit_verdict_b548.go
 W_MISS=""
 [ -f "$WINDOW" ] || W_MISS="${W_MISS}${WINDOW} is missing (the window has no owner)"$'\n'
@@ -152,19 +154,29 @@ grep -qF 'case headscale.UplinkYes:' "$WINDOW" \
   || W_MISS="${W_MISS}an unmeasured sample is not excluded from the window (a failed probe would count as a failure)"$'\n'
 grep -qF 'if strings.Contains(history, "y") {' "$WINDOW" \
   || W_MISS="${W_MISS}one YES inside the window no longer restores the relay — a burst that ended would keep it degraded"$'\n'
-grep -qF 'if len(history) >= V6SampleWindow {' "$WINDOW" \
-  || W_MISS="${W_MISS}the accusation no longer requires a full window — a short silence would degrade a working relay"$'\n'
+grep -qF 'if len(history) >= requiredRun {' "$WINDOW" \
+  || W_MISS="${W_MISS}the accusation no longer requires a full run — a short silence would degrade a working relay"$'\n'
+grep -qF 'V6StaticRun = 2' "$WINDOW" \
+  || W_MISS="${W_MISS}there is no short run for a STATIC absence (no address / no route) — a relay that cannot possibly serve v6 would wait for an hour"$'\n'
+grep -qF 'requiredRun := V6StaticRun' "$MON" \
+  || W_MISS="${W_MISS}the monitor does not choose the run from what is missing"$'\n'
+grep -qF 'if pathPieceOK(ev.Pieces, headscale.PathAddr) && pathPieceOK(ev.Pieces, headscale.PathRoute) {' "$MON" \
+  || W_MISS="${W_MISS}the monitor does not slow the run down when the address and route ARE present (a bursty uplink would flip again)"$'\n'
 grep -qF 'nextHistory := recordV6Sample(history, sample)' "$MON" \
   || W_MISS="${W_MISS}the monitor does not keep the window"$'\n'
 grep -qF 'db.SetGlobalSetting(m.DB.Current(), V6SamplesKey(r.Hostname), nextHistory)' "$MON" \
   || W_MISS="${W_MISS}the window is not persisted (a deploy would reset the confirmation)"$'\n'
-grep -qF 'effective := confirmedUplink(sample, nextHistory, stored)' "$MON" \
+grep -qF 'effective := confirmedUplink(sample, nextHistory, stored, requiredRun)' "$MON" \
   || W_MISS="${W_MISS}the monitor decides from something other than the window"$'\n'
 grep -qF 'func TestB548_BurstyUplinkStaysOnline' "$MTEST" \
   || W_MISS="${W_MISS}no test reproduces the operator's bursty row"$'\n'
 grep -qF 'func TestB548_SustainedSilenceDegrades' "$MTEST" \
   || W_MISS="${W_MISS}no test proves a genuinely silent relay is still accused"$'\n'
-if [ -z "$W_MISS" ]; then ok "D: the verdict is a persisted half-hour window — a burst holds it, half an hour of silence is the measurement"
+grep -qF 'func TestB548_StaticAbsenceTakesTheShortRun' "$MTEST" \
+  || W_MISS="${W_MISS}no test proves a relay with no v6 address is still accused quickly"$'\n'
+grep -qF 'func TestB548_AvailablePathKeepsTheLongRun' "$MTEST" \
+  || W_MISS="${W_MISS}no test separates «availability failing» from «capability missing»"$'\n'
+if [ -z "$W_MISS" ]; then ok "D: the verdict is a persisted one-hour window — a burst holds it; a static absence (no address / no route) takes a ten-minute run"
 else while IFS= read -r l; do [ -n "$l" ] && bad "D: $l"; done <<< "$W_MISS"; fi
 
 # --- E: old evidence still reads; unmeasured is still unmeasured ---------------------

@@ -82,7 +82,7 @@ grep -qF 'func confirmedUplink(' internal/monitoring/exit_verdict_b548.go \
   || B_MISS="${B_MISS}there is no confirmation function at all — one flaky sample would flip the page again"$'\n'
 grep -qF 'V6SampleWindow' internal/monitoring/exit_verdict_b548.go \
   || B_MISS="${B_MISS}the confirmation has no window (a sample count is not a measurement)"$'\n'
-grep -qF 'effective := confirmedUplink(sample, nextHistory, stored)' "$MON" \
+grep -qF 'effective := confirmedUplink(sample, nextHistory, stored, requiredRun)' "$MON" \
   || B_MISS="${B_MISS}the monitor does not apply the confirmation rule"$'\n'
 grep -qF 'nextHistory := recordV6Sample(history, sample)' "$MON" \
   || B_MISS="${B_MISS}the monitor keeps no sample window — the confirmation has nothing to read"$'\n'
