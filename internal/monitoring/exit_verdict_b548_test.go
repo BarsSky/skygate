@@ -43,7 +43,7 @@ func b548StubMTU(t *testing.T) {
 
 // --- pure: the window ---------------------------------------------------------------
 
-// TestB548_WindowKeepsOrderAndCap — the window is oldest-first and half an hour long; a longer
+// TestB548_WindowKeepsOrderAndCap — the window is oldest-first and one hour long; a longer
 // value must not grow without bound (it lives in global_settings), and garbage must not be read as
 // a run of failures.
 func TestB548_WindowKeepsOrderAndCap(t *testing.T) {
@@ -78,50 +78,59 @@ func TestB548_DecisionIsAWindow(t *testing.T) {
 		sample  headscale.UplinkVerdict
 		history string
 		stored  headscale.UplinkVerdict
+		run     int
 		want    headscale.UplinkVerdict
 	}{
 		{
 			name:   "one NO does not degrade a working relay",
-			sample: no, history: "yyyn", stored: yes, want: yes,
+			sample: no, history: "yyyn", stored: yes, run: V6SampleWindow, want: yes,
 		},
 		{
 			name:   "two NOs do not either — that was B546 and it kept flapping",
-			sample: no, history: "yynn", stored: yes, want: yes,
+			sample: no, history: "yynn", stored: yes, run: V6SampleWindow, want: yes,
 		},
 		{
-			name:   "half an hour of silence is the measurement",
-			sample: no, history: "nnnnnn", stored: yes, want: no,
+			name:   "the whole window of silence is the measurement",
+			sample: no, history: "nnnnnnnnnnnn", stored: yes, run: V6SampleWindow, want: no,
+		},
+		{
+			name:   "half the window of silence is not, for an available path",
+			sample: no, history: "nnnnnn", stored: yes, run: V6SampleWindow, want: yes,
+		},
+		{
+			name:   "a static absence is confirmed by the short run",
+			sample: no, history: "nn", stored: yes, run: V6StaticRun, want: no,
+		},
+		{
+			name:   "but not by a single sample",
+			sample: no, history: "n", stored: yes, run: V6StaticRun, want: yes,
 		},
 		{
 			name:   "a window that still holds one YES is not degraded",
-			sample: no, history: "ynnnnn", stored: no, want: yes,
-		},
-		{
-			name:   "a five-sample silence is not yet the window",
-			sample: no, history: "nnnnn", stored: yes, want: yes,
+			sample: no, history: "ynnnnnnnnnnn", stored: no, run: V6SampleWindow, want: yes,
 		},
 		{
 			name:   "a broken relay stays broken without a YES",
-			sample: no, history: "nnnnnn", stored: no, want: no,
+			sample: no, history: "nnnnnnnnnnnn", stored: no, run: V6SampleWindow, want: no,
 		},
 		{
 			name:   "an unmeasured sample never moves the window",
-			sample: unk, history: "yyy", stored: yes, want: yes,
+			sample: unk, history: "yyy", stored: yes, run: V6SampleWindow, want: yes,
 		},
 		{
 			name:   "an unmeasured sample cannot upgrade an unknown either",
-			sample: unk, history: "", stored: unk, want: unk,
+			sample: unk, history: "", stored: unk, run: V6SampleWindow, want: unk,
 		},
 		{
 			name:   "a relay with no history at all is not judged",
-			sample: no, history: "", stored: unk, want: unk,
+			sample: no, history: "", stored: unk, run: V6StaticRun, want: unk,
 		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := confirmedUplink(c.sample, c.history, c.stored); got != c.want {
-				t.Fatalf("confirmedUplink(sample=%s history=%q stored=%s) = %s, want %s",
-					c.sample, c.history, c.stored, got, c.want)
+			if got := confirmedUplink(c.sample, c.history, c.stored, c.run); got != c.want {
+				t.Fatalf("confirmedUplink(sample=%s history=%q stored=%s run=%d) = %s, want %s",
+					c.sample, c.history, c.stored, c.run, got, c.want)
 			}
 		})
 	}
@@ -130,13 +139,13 @@ func TestB548_DecisionIsAWindow(t *testing.T) {
 // TestB548_WindowIsExplainable — the journal line must say how many samples answered and how long
 // the current silence is; «held» alone is the silence B545 warned about.
 func TestB548_WindowIsExplainable(t *testing.T) {
-	got := describeV6Window("yynnnn")
+	got := describeV6Window("yynnnn", V6SampleWindow)
 	for _, want := range []string{"6", "2 yes", "4 no", "4/" + strconv.Itoa(V6SampleWindow)} {
 		if !strings.Contains(got, want) {
 			t.Errorf("describeV6Window(%q) = %q, missing %q", "yynnnn", got, want)
 		}
 	}
-	if got := describeV6Window(""); got != "no samples yet" {
+	if got := describeV6Window("", V6SampleWindow); got != "no samples yet" {
 		t.Errorf("empty window described as %q", got)
 	}
 }
@@ -152,7 +161,7 @@ func TestB548_BurstyUplinkStaysOnline(t *testing.T) {
 	b548StubMTU(t)
 	now := time.Now().UTC()
 
-	pattern := []string{"0", "0", "1", "0", "0", "1", "0", "0", "1", "0"} // never six NOs
+	pattern := []string{"0", "0", "1", "0", "0", "1", "0", "0", "1", "0", "1", "0", "0", "1"} // no run reaches the window
 	for i, dial := range pattern {
 		b546StubProbe(t, b546Detail(dial), nil)
 		out := m.refreshUplinkVerdicts(b546Nodes())
@@ -181,13 +190,16 @@ func TestB548_BurstyUplinkStaysOnline(t *testing.T) {
 		}
 	}
 	all := want.String()
-	if history != all[len(all)-V6SampleWindow:] {
+	if len(all) > V6SampleWindow {
+		all = all[len(all)-V6SampleWindow:]
+	}
+	if history != all {
 		t.Fatalf("window = %q, want every measured sample recorded in order (%q)", history, all)
 	}
 }
 
-// TestB548_SustainedSilenceDegrades — and when the relay really is silent for half an hour, the
-// page must still accuse it (and B547's route withhold follows the same column).
+// TestB548_SustainedSilenceDegrades — and when the relay really is silent for the whole window,
+// the page must still accuse it (and B547's route withhold follows the same column).
 func TestB548_SustainedSilenceDegrades(t *testing.T) {
 	m, d := b546Monitor(t)
 	b546SeedUplink(t, d, db.RelayIPv6Yes)
@@ -300,5 +312,43 @@ func TestB548_InformationalTLSIsLoggedOncePerTransition(t *testing.T) {
 	}
 	if total != 1 {
 		t.Errorf("handshake lines after two ticks = %d, want 1 — a permanent fact must not flood the journal", total)
+	}
+}
+
+// TestB548_StaticAbsenceTakesTheShortRun — the refinement B548 needed after the first cut: a
+// relay with no global v6 ADDRESS (or no v6 route) is not «bursty», it is incapable — nothing can
+// leave such a host until the operator fixes it. Two samples are enough, so the state and the
+// `::/0` withhold follow within ten minutes instead of an hour.
+func TestB548_StaticAbsenceTakesTheShortRun(t *testing.T) {
+	m, d := b546Monitor(t)
+	b546SeedUplink(t, d, db.RelayIPv6Yes)
+	b548StubMTU(t)
+	// addr=0 route=0 → the static case; the verdict line carries the reason.
+	b546StubProbe(t, "SKYGATE_UPLINK_V6_DETAIL addr=0 route=0 fwd=1 nat=0 fw6=1 dial=2 tls=2\nSKYGATE_UPLINK_V6=no reason=noaddr", nil)
+
+	if got := m.refreshUplinkVerdicts(b546Nodes())["emilia"]; got != headscale.UplinkYes {
+		t.Fatalf("first static sample reported %s, want it held at yes (one sample is not a measurement)", got)
+	}
+	if got := m.refreshUplinkVerdicts(b546Nodes())["emilia"]; got != headscale.UplinkNo {
+		t.Fatalf("second static sample reported %s, want no — a host with no v6 address cannot serve v6", got)
+	}
+	if got := b546StoredUplink(t, d); got != db.RelayIPv6No {
+		t.Fatalf("stored column = %d, want %d (no)", got, db.RelayIPv6No)
+	}
+}
+
+// TestB548_AvailablePathKeepsTheLongRun — the same two NO samples, but the address and route are
+// present: that is availability failing, not a missing capability, so the relay must stay online
+// (this is exactly the emilia row the operator reported).
+func TestB548_AvailablePathKeepsTheLongRun(t *testing.T) {
+	m, d := b546Monitor(t)
+	b546SeedUplink(t, d, db.RelayIPv6Yes)
+	b548StubMTU(t)
+	b546StubProbe(t, b546Detail("0"), nil) // addr=1 route=1, dial=0
+
+	for i := 0; i < V6StaticRun+2; i++ {
+		if got := m.refreshUplinkVerdicts(b546Nodes())["emilia"]; got != headscale.UplinkYes {
+			t.Fatalf("tick %d reported %s, want yes — an available path is judged over the window", i+1, got)
+		}
 	}
 }

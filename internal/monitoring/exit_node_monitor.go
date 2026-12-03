@@ -854,9 +854,19 @@ func (m *ExitNodeMonitor) refreshUplinkVerdicts(nodes []headscale.NodeView) map[
 				log.Printf("exit-node-monitor: B548 store v6 sample window for %s: %v", r.Hostname, serr)
 			}
 		}
-		effective := confirmedUplink(sample, nextHistory, stored)
+		// B548: HOW LONG a run has to be depends on WHAT is missing. No global address or no
+		// v6 default route is a STATIC fact — nothing can leave such a host, whatever the
+		// uplink does — so two samples are enough and the route withhold follows quickly. Every
+		// other piece is about availability, and availability that fails most of the time (live
+		// measurement on emilia: 149 of 240 dials failed — 62%, in bursts) must not flip a row
+		// on a run a burst produces anyway: that needs the whole window.
+		requiredRun := V6StaticRun
+		if pathPieceOK(ev.Pieces, headscale.PathAddr) && pathPieceOK(ev.Pieces, headscale.PathRoute) {
+			requiredRun = V6SampleWindow
+		}
+		effective := confirmedUplink(sample, nextHistory, stored, requiredRun)
 		if effective != sample && sample != headscale.UplinkUnknown {
-			log.Printf("exit-node-monitor: B548 %s sample %s held at %s — %s", r.Hostname, sample, effective, describeV6Window(nextHistory))
+			log.Printf("exit-node-monitor: B548 %s sample %s held at %s — %s", r.Hostname, sample, effective, describeV6Window(nextHistory, requiredRun))
 		}
 		out[key] = effective
 		if relayUplinkToDB(effective) == r.IPv6Uplink {
