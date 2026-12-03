@@ -14,8 +14,11 @@
 //	    samples failed, then 5/5 on every target). With no hysteresis, one bad sample
 //	    wrote degraded and the next good one wrote online — every five-minute tick.
 //
-// These tests pin the translation, the confirmation rule (two consecutive NOs), and the
-// write itself.
+// These tests pin the translation and the write itself. **RENEGOTIATED BY B548:** the
+// confirmation rule tested here used to be «two consecutive NOs» (`effectiveUplinkVerdict`);
+// live measurement showed a bursty uplink reaches that routinely, so the rule is now a WINDOW
+// (three consecutive NOs degrade, one YES in the last hour restores) and it is tested in
+// `exit_verdict_b548_test.go` — one owner per behaviour, no duplicated spec.
 package monitoring
 
 import (
@@ -63,26 +66,27 @@ func TestB546_VerdictScaleRoundTrip(t *testing.T) {
 	}
 }
 
-func TestB546_OneNoIsHeldUntilConfirmed(t *testing.T) {
-	cases := []struct {
-		name                       string
-		probed, stored, prevSample headscale.UplinkVerdict
-		want                       headscale.UplinkVerdict
-	}{
-		{"one NO over a yes is held", headscale.UplinkNo, headscale.UplinkYes, headscale.UplinkYes, headscale.UplinkYes},
-		{"one NO over an unknown is held", headscale.UplinkNo, headscale.UplinkYes, headscale.UplinkUnknown, headscale.UplinkYes},
-		{"a NO preceded by a NO is the measurement", headscale.UplinkNo, headscale.UplinkYes, headscale.UplinkNo, headscale.UplinkNo},
-		{"recovery is immediate", headscale.UplinkYes, headscale.UplinkNo, headscale.UplinkNo, headscale.UplinkYes},
-		{"unknown is never upgraded to yes", headscale.UplinkUnknown, headscale.UplinkYes, headscale.UplinkYes, headscale.UplinkUnknown},
+// TestB546_OneNoIsNotEnough — B548 replaced B546's own confirmation function
+// (`effectiveUplinkVerdict`) with the window, so this test states the invariant that survived
+// the change and the one B548 tightened: ONE NO does not move a working relay, and neither do
+// TWO — the run, not the neighbour, is the measurement. The positive half (what degrades a
+// relay) lives in `TestB548_ThreeConsecutiveNoDegrade`.
+func TestB546_OneNoIsNotEnough(t *testing.T) {
+	m, d := b546Monitor(t)
+	b546SeedUplink(t, d, db.RelayIPv6Yes)
+	b548StubMTU(t)
+	b546StubProbe(t, b546Detail("0"), nil)
+
+	first := m.refreshUplinkVerdicts(b546Nodes())
+	if got := first["emilia"]; got != headscale.UplinkYes {
+		t.Fatalf("one NO reported %s, want yes", got)
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			got := effectiveUplinkVerdict(c.probed, c.stored, c.prevSample)
-			if got != c.want {
-				t.Fatalf("effectiveUplinkVerdict(probed=%s stored=%s prev=%s) = %s, want %s",
-					c.probed, c.stored, c.prevSample, got, c.want)
-			}
-		})
+	second := m.refreshUplinkVerdicts(b546Nodes())
+	if got := second["emilia"]; got != headscale.UplinkYes {
+		t.Fatalf("two NOs reported %s, want yes — B546's rule reached degraded here and that was the flapping", got)
+	}
+	if got := b546StoredUplink(t, d); got != db.RelayIPv6Yes {
+		t.Fatalf("stored column = %d after two NOs, want %d (yes)", got, db.RelayIPv6Yes)
 	}
 }
 
@@ -165,11 +169,12 @@ func TestB546_HealthyAnswerIsStoredOnTheDBScale(t *testing.T) {
 	}
 }
 
-// TestB546_NoNeedsTwoSamplesAndIsNeverStoredAsYes — the inversion the old cast produced,
-// plus the confirmation rule: a single NO is recorded in the EVIDENCE, not in the column.
-func TestB546_NoNeedsTwoSamplesAndIsNeverStoredAsYes(t *testing.T) {
+// TestB546_NoIsNeverStoredAsYes — the inversion the old cast produced. One NO is recorded in
+// the EVIDENCE and in the window, and the COLUMN keeps the confirmed verdict.
+func TestB546_NoIsNeverStoredAsYes(t *testing.T) {
 	m, d := b546Monitor(t)
 	b546SeedUplink(t, d, db.RelayIPv6Yes)
+	b548StubMTU(t)
 	b546StubProbe(t, b546Detail("0"), nil) // the live symptom: everything passed except the dial
 
 	if got := m.refreshUplinkVerdicts(b546Nodes())["emilia"]; got != headscale.UplinkYes {
@@ -183,12 +188,8 @@ func TestB546_NoNeedsTwoSamplesAndIsNeverStoredAsYes(t *testing.T) {
 	if err != nil || !strings.Contains(detail, "dial=0") {
 		t.Fatalf("evidence after the first NO = %q (%v), want it to carry dial=0", detail, err)
 	}
-
-	if got := m.refreshUplinkVerdicts(b546Nodes())["emilia"]; got != headscale.UplinkNo {
-		t.Fatalf("second consecutive NO reported %s, want no", got)
-	}
-	if got := b546StoredUplink(t, d); got != db.RelayIPv6No {
-		t.Fatalf("stored after two NOs = %d, want %d (RelayIPv6No)", got, db.RelayIPv6No)
+	if history, _ := db.GetGlobalSetting(d, V6SamplesKey("emilia"), ""); history != "n" {
+		t.Fatalf("window after one NO = %q, want \"n\"", history)
 	}
 }
 
@@ -220,27 +221,9 @@ func TestB546_SingleFlakySampleDoesNotFlipTheState(t *testing.T) {
 	}
 }
 
-// TestB546_TwoConsecutiveNoDegrade — and when the relay really is broken, two ticks are
-// enough: the page must still be able to accuse.
-func TestB546_TwoConsecutiveNoDegrade(t *testing.T) {
-	m, d := b546Monitor(t)
-	b546SeedUplink(t, d, db.RelayIPv6Yes)
-	b546StubProbe(t, b546Detail("0"), nil)
-	now := time.Now().UTC()
-
-	m.refreshUplinkVerdicts(b546Nodes())
-	second := m.refreshUplinkVerdicts(b546Nodes())
-	if got := second["emilia"]; got != headscale.UplinkNo {
-		t.Fatalf("second consecutive NO = %s, want no", got)
-	}
-	snap, ok := m.computeSnapshot(b546Nodes()[0], now, second["emilia"])
-	if !ok || snap.State != "degraded" {
-		t.Fatalf("state after two bad samples = %q (ok=%v), want degraded", snap.State, ok)
-	}
-}
-
 // TestB546_ProbeErrorKeepsTheStoredVerdict — an unreadable probe is not evidence, and
 // the fallback must read the column on the RIGHT scale (pre-B546 db 1 = yes read as no).
+// B548 adds the other half: an unreadable probe must not enter the WINDOW either.
 func TestB546_ProbeErrorKeepsTheStoredVerdict(t *testing.T) {
 	m, d := b546Monitor(t)
 	b546SeedUplink(t, d, db.RelayIPv6Yes)
@@ -248,6 +231,9 @@ func TestB546_ProbeErrorKeepsTheStoredVerdict(t *testing.T) {
 
 	if got := m.refreshUplinkVerdicts(b546Nodes())["emilia"]; got != headscale.UplinkYes {
 		t.Fatalf("verdict after a probe error = %s, want the stored yes", got)
+	}
+	if history, _ := db.GetGlobalSetting(d, V6SamplesKey("emilia"), ""); history != "" {
+		t.Fatalf("window after a failed probe = %q, want empty — «не смогли спросить» is not a sample", history)
 	}
 }
 

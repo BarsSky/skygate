@@ -32,6 +32,7 @@
 //	dial  — a REAL v6 connection from the relay to ANY of three independent v6 networks
 //	        (curl; 2 = curl missing = not measured). One provider's routing must not decide
 //	        the verdict: measured live, one target failed for minutes while others answered.
+//	        B548 — `dial` means the TCP CONNECT succeeded, nothing more (see PathTLS).
 //
 // `no` names the first missing piece (`reason=nonat66` …). A probe that cannot run stays
 // `unknown`, which never withdraws `::/0` — the B538 rule: a guess must not change what
@@ -42,6 +43,24 @@
 // were reported `nonat66` and shown as «degraded» while carrying traffic. The lesson is the
 // whole reason this file now ships RULES instead of a boolean: a negative measurement must
 // name the mechanism it looked for, and the mechanism is a chain graph plus a source range.
+//
+// B548 (2026-12-02): `dial` USED TO REQUIRE A COMPLETED TLS HANDSHAKE, and that one word made
+// the probe judge the relay by something no client asks of it — «почему постоянно скачет emilia».
+// The probe ran `curl -6 https://<target>/` and set dial=1 only when curl exited 0, so the relay's
+// OWN end-to-end egress (DNS + TCP + TLS + HTTP, on the relay's OWN path MTU) decided whether a
+// relay that was serving phones was called healthy. A relay is not a proxy: it FORWARDS packets,
+// and the client's TLS runs end-to-end with the destination, so the relay's own handshake can stall
+// (emilia: path MTU 1456 vs interface 1500, `tcp_mtu_probing=0`) while its clients are served
+// perfectly — their packets enter the tunnel at MTU 1280 and never meet that cliff. `dial` is now
+// the TCP CONNECT alone (proven by curl's own `%{time_connect}`) and the handshake moved to `tls`,
+// which is INFORMATIONAL: reported, visible on the page, deciding nothing.
+//
+// The remaining flapping is a second, independent defect and is NOT fixed here: measured live on
+// emilia, four consecutive rounds failed at the TCP level itself (`time_connect=0.000000`,
+// `time_total=2.002` — the connect timeout) and the next four answered in 26–50 ms. A bursty uplink
+// sampled by a 5-minute tick will produce runs of NO, which is why the MONITOR judges the relay
+// over a window instead of a sample (internal/monitoring/exit_verdict_b548.go).
+
 package headscale
 
 import (
@@ -89,6 +108,12 @@ const (
 	PathNAT66    IPv6PathCheck = "nat"
 	PathForward6 IPv6PathCheck = "fw6"
 	PathDial     IPv6PathCheck = "dial"
+	// PathTLS is INFORMATIONAL (B548): whether the relay's own HTTPS handshake completed.
+	// It is deliberately NOT part of Missing() or of the verdict ladder — a relay whose own
+	// TLS stalls on a reduced path MTU still forwards clients' traffic perfectly (the
+	// tunnel caps their MTU at 1280), and letting that stall decide "the node has no IPv6"
+	// is what made emilia flap while it was serving phones.
+	PathTLS IPv6PathCheck = "tls"
 )
 
 // UplinkEvidence is the full answer: the tri-state verdict plus WHY.
@@ -138,7 +163,7 @@ func (e UplinkEvidence) Describe() string {
 // same transport. It prints one detail line and one verdict line in a shape B538's parser
 // already understands.
 const ClientPathProbeCommand = `sh -c '
-addr=0; route=0; fwd=0; nat=0; fw6=0; dial=2
+addr=0; route=0; fwd=0; nat=0; fw6=0; dial=2; tls=2
 ip -6 -br addr show scope global 2>/dev/null | grep -v "^tailscale0" | grep -q . && addr=1
 ip -6 route show default 2>/dev/null | grep -q . && route=1
 [ "$(sysctl -n net.ipv6.conf.all.forwarding 2>/dev/null)" = "1" ] && fwd=1
@@ -149,8 +174,13 @@ ip6tables -S FORWARD 2>/dev/null | grep -qE "ACCEPT|policy ACCEPT" && fw6=1
 if command -v curl >/dev/null 2>&1 && [ "$route" = "1" ]; then
   dial=0
   for u in "https://[2606:4700:4700::1111]/" "https://[2001:4860:4860::8888]/" "https://ipv6.google.com/"; do
-    curl -6 -sS -m 3 -o /dev/null "$u" 2>/dev/null && { dial=1; break; }
+    out=$(curl -6 -sS -m 3 --connect-timeout 2 -o /dev/null -w "%{http_code} %{time_connect}" "$u" 2>/dev/null)
+    code=${out%% *}; conn=${out##* }
+    case "$conn" in ""|0.000000) ;; *) dial=1 ;; esac
+    case "$code" in 2??|3??) tls=1 ;; esac
+    [ "$dial" = "1" ] && [ "$tls" = "1" ] && break
   done
+  if [ "$dial" = "1" ] && [ "$tls" = "2" ]; then tls=0; fi
 fi
 reason=""
 if [ "$addr" = "0" ]; then reason=noaddr
@@ -160,7 +190,7 @@ elif [ "$nat" = "0" ]; then reason=nonat66
 elif [ "$fw6" = "0" ]; then reason=noforward6
 elif [ "$dial" = "0" ]; then reason=nodial
 fi
-echo "SKYGATE_UPLINK_V6_DETAIL addr=$addr route=$route fwd=$fwd nat=$nat fw6=$fw6 dial=$dial"
+echo "SKYGATE_UPLINK_V6_DETAIL addr=$addr route=$route fwd=$fwd nat=$nat fw6=$fw6 dial=$dial tls=$tls"
 if [ -n "$reason" ]; then echo "SKYGATE_UPLINK_V6=no reason=$reason"; else
   if [ "$dial" = "2" ]; then echo "SKYGATE_UPLINK_V6=unknown"; else echo "SKYGATE_UPLINK_V6=yes"; fi
 fi

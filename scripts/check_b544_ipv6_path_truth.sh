@@ -99,8 +99,14 @@ grep -q 'reason=nonat66' "$PROBE" \
   || B_MISS="${B_MISS}the probe does not name NAT66 as a reason — the operator's case would stay a shrug"$'\n'
 grep -q 'reason=fw6' "$PROBE" || grep -q 'reason=noforward6' "$PROBE" \
   || B_MISS="${B_MISS}the probe does not name the ip6tables FORWARD chain"$'\n'
-grep -q 'verdict := ev.Verdict' "$MON" \
+# B548 renegotiated this row: the monitor's local holding the raw verdict was renamed (it is a
+# SAMPLE now, because a WINDOW decides — see check_b548). The invariant is unchanged and is what
+# this row means: the monitor calls the EVIDENCE-returning probe (not the verdict-only one) and
+# takes the raw answer out of that struct, so the per-piece evidence is never lost.
+grep -q 'ev, perr := probeRelayUplinkEvidenceFn' "$MON" \
   || B_MISS="${B_MISS}the monitor still uses the verdict-only probe (the evidence would be lost)"$'\n'
+grep -q 'sample := ev.Verdict' "$MON" \
+  || B_MISS="${B_MISS}the monitor no longer reads the raw verdict out of the evidence struct"$'\n'
 if [ -z "$B_MISS" ]; then ok "B: only a measured NO withdraws ::/0, and every NO names its missing piece"
 else while IFS= read -r l; do [ -n "$l" ] && bad "B: $l"; done <<< "$B_MISS"; fi
 

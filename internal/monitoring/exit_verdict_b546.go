@@ -15,17 +15,17 @@
 // when a probe fails) then saw the wrong answer. The translation below is the single
 // place the two scales meet.
 //
-// 2. A SINGLE SAMPLE FLIPPED THE PAGE. emilia's IPv6 egress is bursty: measured on the
-// relay, a ~2-minute window where every dial failed (both targets, 11 samples) and then
-// 5/5 on every target minutes later. With a 5-minute tick and no hysteresis, one bad
-// sample wrote `degraded`, the next good one wrote `online`, and the operator watched
-// the row flap (transitions at 20:05, 20:10, 20:15, 20:20, 20:25, 20:30 — every tick).
-// A health verdict needs hysteresis: one NO is a SAMPLE, two in a row are a MEASUREMENT.
+// 2. A SINGLE SAMPLE FLIPPED THE PAGE — and B546's answer (one NO is a sample, two in a row
+// are a measurement) was still too eager, because the underlying fact is a BURSTY uplink.
+// B548 replaced that rule with a WINDOW (see exit_verdict_b548.go): a relay is degraded only
+// after three consecutive NO samples, and one YES inside the last hour restores it.
 //
-// The previous sample is recovered from the evidence line the monitor already stores
+// The previous sample was recovered from the evidence line the monitor already stores
 // (`exit.v6_probe.<host>` carries the detail of the last completed probe), so the
-// confirmation needs no second column and no new timestamp: the column keeps the
-// CONFIRMED verdict, the evidence keeps the raw one.
+// confirmation needed no second column and no new timestamp: the column keeps the
+// CONFIRMED verdict, the evidence keeps the raw one. B548 keeps that split and moves the
+// window into its own key (`exit.v6_samples.<host>`), which is what makes a run of samples —
+// rather than a single neighbour — the measurement.
 package monitoring
 
 import (
@@ -59,17 +59,8 @@ func relayUplinkFromDB(n int) headscale.UplinkVerdict {
 	}
 }
 
-// effectiveUplinkVerdict answers what should be RECORDED and reported, given this
-// tick's sample, the stored (confirmed) verdict, and the previous sample.
-//
-// A NO that the previous sample does not confirm is held back: the caller still stores
-// the raw evidence, so the next tick can confirm it; a single flaky dial no longer flips
-// a working relay's health. The column therefore means «confirmed», which is what the
-// page's banner and the route ladder read.
-func effectiveUplinkVerdict(probed, stored, prevSample headscale.UplinkVerdict) headscale.UplinkVerdict {
-	if probed == headscale.UplinkNo && prevSample != headscale.UplinkNo {
-		// Health hysteresis, the same shape B273 chose for route approval.
-		return stored
-	}
-	return probed
-}
+// effectiveUplinkVerdict was the B546 confirmation rule (hold a lone NO, apply the second
+// consecutive one). B548 replaced it with the WINDOW in exit_verdict_b548.go
+// (confirmedUplink), because live measurement showed that two consecutive 5-minute samples
+// can both land inside one burst of a working uplink — the run, not the neighbour, is the
+// measurement.
