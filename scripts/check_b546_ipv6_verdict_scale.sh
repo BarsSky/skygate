@@ -21,10 +21,12 @@
 #      and a NO was stored as YES. The fallback path (probe error) then read db 1 (=yes)
 #      back as «no» and degraded a healthy relay.
 #   B. NO HYSTERESIS. One bad sample wrote degraded; the next good one wrote online.
-#      A health verdict needs two consecutive NOs before it accuses a relay.
+#      A health verdict needs a confirmation — and B548 found that B546's own «two in a row»
+#      was still too eager for a bursty uplink, so the confirmation is now a WINDOW owned by
+#      B548 (see exit_verdict_b548.go).
 #
-# This contract guards the translation (one place, both directions), the confirmation
-# rule, and a dial that does not depend on one provider's v6 routing.
+# This contract guards the translation (one place, both directions), that a confirmation is
+# applied, and a dial that does not depend on one provider's v6 routing.
 set -uo pipefail
 if [ -f "$(dirname "$0")/../cmd/skygate/main.go" ]; then
   cd "$(dirname "$0")/.." || exit 1
@@ -68,26 +70,31 @@ grep -qF 'return db.RelayIPv6Yes' "$MAP" \
 if [ -z "$A_MISS" ]; then ok "A: headscale↔db tri-states are translated in one place, on both the read and the write path"
 else while IFS= read -r l; do [ -n "$l" ] && bad "A: $l"; done <<< "$A_MISS"; fi
 
-# --- B: two consecutive NOs before the state moves ---------------------------------
+# --- B: the confirmation rule (OWNED BY B548 SINCE v1.5.299) -----------------------
+# B546 introduced `effectiveUplinkVerdict` (hold a lone NO, apply the second consecutive one).
+# B548 replaced it with a WINDOW (exit_verdict_b548.go): live measurement showed a bursty uplink
+# reaches «two in a row» routinely, so the rule is now «every sample of the last half hour
+# answered NO» and the first YES restores. This row therefore asserts what B546 still owns — that
+# a confirmation exists, that the monitor applies it, and that the CONFIRMED verdict is what the
+# column and the snapshot carry — and names B548 as the owner of the thresholds.
 B_MISS=""
-grep -qF 'func effectiveUplinkVerdict(' "$MAP" \
-  || B_MISS="${B_MISS}effectiveUplinkVerdict is missing — one flaky sample would flip the page again"$'\n'
-grep -qF 'probed == headscale.UplinkNo && prevSample != headscale.UplinkNo' "$MAP" \
-  || B_MISS="${B_MISS}the confirmation rule is gone (a first NO must be held, not applied)"$'\n'
-grep -qF 'effective := effectiveUplinkVerdict(verdict, stored, prevSample)' "$MON" \
+grep -qF 'func confirmedUplink(' internal/monitoring/exit_verdict_b548.go \
+  || B_MISS="${B_MISS}there is no confirmation function at all — one flaky sample would flip the page again"$'\n'
+grep -qF 'V6SampleWindow' internal/monitoring/exit_verdict_b548.go \
+  || B_MISS="${B_MISS}the confirmation has no window (a sample count is not a measurement)"$'\n'
+grep -qF 'effective := confirmedUplink(sample, nextHistory, stored)' "$MON" \
   || B_MISS="${B_MISS}the monitor does not apply the confirmation rule"$'\n'
-# The previous sample must be recovered from the evidence line the monitor already stores.
-grep -qF 'prevSample := headscale.ParseUplinkEvidence(prevDetail).Verdict' "$MON" \
-  || B_MISS="${B_MISS}the confirmation has no previous sample — a flapping probe would flip the state again"$'\n'
+grep -qF 'nextHistory := recordV6Sample(history, sample)' "$MON" \
+  || B_MISS="${B_MISS}the monitor keeps no sample window — the confirmation has nothing to read"$'\n'
 grep -qF 'out[key] = effective' "$MON" \
   || B_MISS="${B_MISS}the snapshot gets the raw sample instead of the confirmed verdict"$'\n'
 # The COLUMN keeps the CONFIRMED verdict (what the page's banner and the ladder read);
-# the raw sample is kept in the evidence line, so the next tick can confirm it.
+# the raw sample is kept in the evidence line and the window, so the next tick can decide.
 grep -qF 'relayUplinkToDB(effective) == r.IPv6Uplink' "$MON" \
   || B_MISS="${B_MISS}the column no longer tracks the confirmed verdict"$'\n'
-grep -qF 'one NO sample held' "$MON" \
+grep -qF 'sample %s held at %s' "$MON" \
   || B_MISS="${B_MISS}a held sample is silent in the journal — the operator would see the evidence without the reason"$'\n'
-if [ -z "$B_MISS" ]; then ok "B: a lone NO is held and recorded; the second consecutive NO is the measurement; recovery is immediate"
+if [ -z "$B_MISS" ]; then ok "B: a confirmation exists and is applied; the column and the snapshot carry the CONFIRMED verdict (thresholds owned by B548)"
 else while IFS= read -r l; do [ -n "$l" ] && bad "B: $l"; done <<< "$B_MISS"; fi
 
 # --- C: the dial does not depend on one provider ------------------------------------
@@ -97,15 +104,20 @@ grep -qF 'for u in' "$PROBE" \
 for target in '2606:4700:4700::1111' '2001:4860:4860::8888' 'ipv6.google.com'; do
   grep -qF "$target" "$PROBE" || C_MISS="${C_MISS}the dial does not try ${target}"$'\n'
 done
-grep -qF '&& { dial=1; break; }' "$PROBE" \
-  || C_MISS="${C_MISS}the dial does not stop at the first answer (every sample would pay the full timeout)"$'\n'
+# B548 renegotiated this row: the break condition is no longer «curl exited 0» but «both facts
+# are known», because the exit status now includes the relay's own TLS handshake — the very
+# coupling B548 removed. The invariant this row protects is unchanged: a sample must not pay
+# the full timeout three times over.
+grep -qF '&& [ "$tls" = "1" ] && break' "$PROBE" \
+  || C_MISS="${C_MISS}the dial does not stop once both facts are known (every sample would pay the full timeout)"$'\n'
+grep -qF '%{time_connect}' "$PROBE" \
+  || C_MISS="${C_MISS}the dial is not proven by curl's connect time — a completed handshake would decide it again (B548)"$'\n'
 for forbidden in '-A POSTROUTING' '-I POSTROUTING' 'sysctl -w'; do
   if grep -qF -- "$forbidden" "$PROBE"; then
     C_MISS="${C_MISS}the probe MUTATES the relay ($forbidden)"$'\n'
   fi
 done
-if [ -z "$C_MISS" ]; then ok "C: the v6 dial asks three independent networks and stops at the first answer"
-else while IFS= read -r l; do [ -n "$l" ] && bad "C: $l"; done <<< "$C_MISS"; fi
+if [ -z "$C_MISS" ]; then ok "C: the v6 dial asks three independent networks, stops once both facts are known, and measures the connect"; else while IFS= read -r l; do [ -n "$l" ] && bad "C: $l"; done <<< "$C_MISS"; fi
 
 # --- D: tests, registration, index --------------------------------------------------
 D_MISS=""

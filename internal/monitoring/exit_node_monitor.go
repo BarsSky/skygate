@@ -786,18 +786,23 @@ func (m *ExitNodeMonitor) refreshUplinkVerdicts(nodes []headscale.NodeView) map[
 		// stored for the page). It is read BEFORE this tick overwrites it, and it is what
 		// turns a single NO into a sample rather than a measurement.
 		prevDetail, _ := db.GetGlobalSetting(m.DB.Current(), headscale.UplinkEvidenceKey(r.Hostname), "")
-		prevSample := headscale.ParseUplinkEvidence(prevDetail).Verdict
+		// B548: the WINDOW is the measurement. B546's «two NOs in a row» still sampled a
+		// bursty uplink at random; three consecutive NOs (15 min) are needed to call a relay
+		// degraded, and one YES inside the last hour restores it. The window survives a
+		// restart and is readable, because «why is this row online with dial=0 in the
+		// evidence» has to have an answer.
+		history, _ := db.GetGlobalSetting(m.DB.Current(), V6SamplesKey(r.Hostname), "")
 		sshInfo, serr := db.LookupExitServerSSH(m.DB.Current(), r.Hostname)
 		if serr != nil {
 			out[key] = stored
 			continue
 		}
 		ev, perr := probeRelayUplinkEvidenceFn(r.Hostname, sshInfo.Target, sshInfo.KeyPath)
-		verdict := ev.Verdict
+		sample := ev.Verdict
 		if perr != nil {
 			// Unreadable ≠ "no". Keep what we knew; only a relay we never learned
 			// anything about stays Unknown (which never accuses it).
-			verdict = stored
+			sample = headscale.UplinkUnknown
 			if stored == headscale.UplinkUnknown {
 				log.Printf("exit-node-monitor: B538 uplink probe for %s failed (%v) — verdict stays unknown (::/0 is not withdrawn on a guess)", r.Hostname, perr)
 			}
@@ -808,6 +813,17 @@ func (m *ExitNodeMonitor) refreshUplinkVerdicts(nodes []headscale.NodeView) map[
 			if ev.Detail != "" {
 				if serr := db.SetGlobalSetting(m.DB.Current(), headscale.UplinkEvidenceKey(r.Hostname), ev.Detail); serr != nil {
 					log.Printf("exit-node-monitor: B544 store v6 evidence for %s: %v", r.Hostname, serr)
+				}
+			}
+			// B548: the relay's OWN https egress is not the client path. When the TCP connect
+			// succeeds but the handshake never completes (emilia: path MTU 1456 < interface
+			// 1500, no PMTU probing), clients still get through — their packets enter the
+			// tunnel at 1280 — so this is logged ONCE per transition as an explanation, never
+			// as a degrade. The verdict and the ladder do not read `tls`.
+			if tls, measured := ev.Pieces[headscale.PathTLS]; measured && tls == 0 && ev.Pieces[headscale.PathDial] == 1 {
+				prevTLS, hadPrev := headscale.ParseUplinkEvidence(prevDetail).Pieces[headscale.PathTLS]
+				if !hadPrev || prevTLS != 0 {
+					log.Printf("exit-node-monitor: B548 %s reaches the v6 internet (dial ok) but its OWN https handshake does not complete — that is the relay's egress, not the client path; verdict stays %s", r.Hostname, ev.Describe())
 				}
 			}
 			// B547: the PATH MTU is a fact of its own — a relay can have a working v6 address
@@ -828,11 +844,19 @@ func (m *ExitNodeMonitor) refreshUplinkVerdicts(nodes []headscale.NodeView) map[
 				log.Printf("exit-node-monitor: B547 MTU probe for %s failed (%v) — leaving the stored evidence alone", r.Hostname, merr)
 			}
 		}
-		// B546: ONE NO is a sample; two in a row are the measurement. The COLUMN keeps the
-		// confirmed verdict, so the page's banner and the ladder read the same answer.
-		effective := effectiveUplinkVerdict(verdict, stored, prevSample)
-		if effective != verdict {
-			log.Printf("exit-node-monitor: B546 %s one NO sample held (stored verdict %s) — the next consecutive NO degrades it", r.Hostname, stored)
+		// B548: append this tick's MEASURED sample to the window (an unreadable probe appends
+		// nothing — «не смогли спросить» is not a failure) and let the window decide. The
+		// COLUMN keeps the CONFIRMED verdict, so the page's banner, the state ladder and the
+		// route withhold (B547) all read the same answer.
+		nextHistory := recordV6Sample(history, sample)
+		if nextHistory != history {
+			if serr := db.SetGlobalSetting(m.DB.Current(), V6SamplesKey(r.Hostname), nextHistory); serr != nil {
+				log.Printf("exit-node-monitor: B548 store v6 sample window for %s: %v", r.Hostname, serr)
+			}
+		}
+		effective := confirmedUplink(sample, nextHistory, stored)
+		if effective != sample && sample != headscale.UplinkUnknown {
+			log.Printf("exit-node-monitor: B548 %s sample %s held at %s — %s", r.Hostname, sample, effective, describeV6Window(nextHistory))
 		}
 		out[key] = effective
 		if relayUplinkToDB(effective) == r.IPv6Uplink {
