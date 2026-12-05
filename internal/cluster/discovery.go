@@ -128,6 +128,17 @@ type TailscalePeer struct {
 	// reachable only over IPv6" from "this candidate reported no address"
 	// instead of silently dropping it.
 	Addresses []string
+
+	// B549: THE DATA-PLANE FACTS. `Online` above is a statement about the
+	// control connection; these four are the statement about traffic. A peer can
+	// be Online with a ZERO LastHandshake forever ? that is the state in which a
+	// device cannot use an exit node while every page calls it healthy.
+	LastHandshake  time.Time
+	RxBytes        int64
+	TxBytes        int64
+	CurAddr        string
+	Relay          string
+	ExitNodeOption bool
 }
 
 // TailscaleStatus is the parsed `tailscale status
@@ -153,6 +164,17 @@ type TailscalePeerRaw struct {
 	TailscaleIPs []string `json:"TailscaleIPs"`
 	Online       bool     `json:"Online"`
 	Tags         []string `json:"Tags"`
+
+	// B549: the data-plane fields. LastHandshake is an RFC3339Nano timestamp
+	// (the zero value is "0001-01-01T00:00:00Z", which IS the "never" signal);
+	// Rx/TxBytes are the per-peer tunnel counters; CurAddr/Relay say where the
+	// path runs, and ExitNodeOption whether the peer offers itself as one.
+	LastHandshake  string `json:"LastHandshake"`
+	RxBytes        int64  `json:"RxBytes"`
+	TxBytes        int64  `json:"TxBytes"`
+	CurAddr        string `json:"CurAddr"`
+	Relay          string `json:"Relay"`
+	ExitNodeOption bool   `json:"ExitNodeOption"`
 }
 
 // TailscaleStatus runs `tailscale status --json`
@@ -227,12 +249,28 @@ func parseTailscaleStatus(raw []byte) (*TailscaleStatus, error) {
 // the discovery-friendly TailscalePeer shape
 // (short hostname, first IPv4 only, etc).
 func peerFromRaw(p TailscalePeerRaw) TailscalePeer {
+	// B549: an unparsable timestamp must stay the ZERO time, which reads as
+	// ?never handshaked? ? the safe direction is the honest one here: the page
+	// will say ???? ????????, and the operator checks the device. Treating a
+	// broken value as ?recent? would hide exactly the failure this block exists
+	// to surface.
+	//nolint:errcheck // an invalid timestamp deliberately maps to the zero time
+	hs, _ := time.Parse(time.RFC3339Nano, p.LastHandshake)
+	if hs.IsZero() {
+		hs, _ = time.Parse(time.RFC3339, p.LastHandshake)
+	}
 	return TailscalePeer{
-		Hostname:    TailscaleHostnameShort(p.HostName),
-		TailscaleIP: firstIPv4(p.TailscaleIPs),
-		Online:      p.Online,
-		Tags:        p.Tags,
-		Addresses:   p.TailscaleIPs,
+		Hostname:       TailscaleHostnameShort(p.HostName),
+		TailscaleIP:    firstIPv4(p.TailscaleIPs),
+		Online:         p.Online,
+		Tags:           p.Tags,
+		Addresses:      p.TailscaleIPs,
+		LastHandshake:  hs,
+		RxBytes:        p.RxBytes,
+		TxBytes:        p.TxBytes,
+		CurAddr:        p.CurAddr,
+		Relay:          p.Relay,
+		ExitNodeOption: p.ExitNodeOption,
 	}
 }
 
