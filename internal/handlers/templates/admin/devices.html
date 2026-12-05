@@ -240,6 +240,16 @@
        last seen / actions) easily exceed 1280px on a full row,
        and the inline OS/device_type `<details>` form doubles the
        effective column width. Scroll keeps the layout stable. */}}
+  {{/* B549: name the devices whose tunnel never came up. This is the state that
+       made a working phone look healthy while nothing it sent ever left. */}}
+  {{if .DataPlaneNever}}
+  <div class="alert alert-danger" style="margin-bottom:12px">
+    <i class="fa-solid fa-plug-circle-xmark"></i>
+    <strong>{{t "devices.dataplane_banner"}}</strong>
+    {{t "devices.dataplane_banner_help"}}
+    <div style="font-size:12px;margin-top:4px"><code>{{range $i, $h := .DataPlaneNever}}{{if $i}}, {{end}}{{$h}}{{end}}</code></div>
+  </div>
+  {{end}}
   <div class="table-wrap">
   <table>
     <thead>
@@ -471,6 +481,19 @@
             <span style="color:var(--success);display:inline-flex;align-items:center;gap:4px"><span class="status-dot status-online"></span>{{t "devices.online"}}</span>
           {{else}}
             <span style="color:var(--text-muted);display:inline-flex;align-items:center;gap:4px"><span class="status-dot status-offline"></span>{{t "devices.offline"}}</span>
+          {{end}}
+          {{/* B549: ?online? is the CONTROL plane. The badge next to it is the DATA
+               plane: a peer that never completed a WireGuard handshake cannot route
+               anything through an exit node, however green its control row looks. */}}
+          {{$dpip := ""}}{{with .IPAddresses}}{{$dpip = index . 0}}{{end}}
+          {{if $.DataPlaneByIP}}
+          {{with index $.DataPlaneByIP $dpip}}
+            {{if eq (printf "%s" .State) "never"}}
+              <span class="tag tag-danger" style="font-size:9px;margin-left:4px" title="{{t "devices.dataplane_never_help"}}"><i class="fa-solid fa-plug-circle-xmark"></i> {{t "devices.dataplane_never"}}</span>
+            {{else if eq (printf "%s" .State) "stale"}}
+              <span class="tag tag-warning" style="font-size:9px;margin-left:4px" title="{{t "devices.dataplane_stale_help"}}"><i class="fa-solid fa-hourglass-half"></i> {{t "devices.dataplane_stale"}}</span>
+            {{end}}
+          {{end}}
           {{end}}
         </td>
         <td style="color:var(--text-muted);font-size:12px">{{.LastSeen}}</td>

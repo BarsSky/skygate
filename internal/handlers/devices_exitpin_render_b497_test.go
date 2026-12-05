@@ -65,7 +65,18 @@ type b498Lost struct {
 	Devices  int
 }
 
+// b498RenderWith renders the page with the B497/B498 page data only. B549 needs
+// two more keys (the data-plane verdict and the never-connected list), so the
+// body lives in b498RenderData and callers that need more pass them here.
 func b498RenderWith(t *testing.T, rows []b497Row, pins map[string]exitpin.Pin, lost []b498Lost) string {
+	t.Helper()
+	return b498RenderData(t, rows, pins, lost, nil)
+}
+
+// b498RenderData is b498RenderWith plus arbitrary extra page-data keys. A nil
+// map reproduces the pre-B549 page exactly, which is what keeps the older tests
+// honest.
+func b498RenderData(t *testing.T, rows []b497Row, pins map[string]exitpin.Pin, lost []b498Lost, extra map[string]any) string {
 	t.Helper()
 	raw, err := templatesFS.ReadFile("templates/admin/devices.html")
 	if err != nil {
@@ -108,6 +119,14 @@ func b498RenderWith(t *testing.T, rows []b497Row, pins map[string]exitpin.Pin, l
 		"FirstRunBanner":         false,
 		"FirstRunUnadoptedCount": 0,
 		"AdoptionCandidates":     []any{},
+		// B549: the data-plane keys are ALWAYS present in production (possibly nil);
+		// the page template guards on them, and the defaults below keep the older
+		// tests rendering the same page they always did.
+		"DataPlaneByIP":  map[string]any{},
+		"DataPlaneNever": []string{},
+	}
+	for k, v := range extra {
+		data[k] = v
 	}
 	var buf bytes.Buffer
 	if err := tpl.ExecuteTemplate(&buf, "body-admin-devices", data); err != nil {

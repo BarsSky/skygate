@@ -373,22 +373,11 @@ func (s *Service) GetAdminDevices(w http.ResponseWriter, r *http.Request) {
 	// B497: the comparison value comes from the resolved-owner pin map above, not
 	// from a hostname-keyed merge of every user's preferences — the old shape let
 	// one user's preference for `laptop` decide another user's `laptop`.
+	// B549: the counting moved into deadRulesByHostname (a verbatim move) so this
+	// budgeted handler keeps its B525 numbers while gaining the data-plane line.
 	prefByHostname := b497PrefByHostname(nodePins)
-	// Walk all enabled device_rules and count dead rules per
-	// hostname.
 	allRules, _ := db.GetAllRulesForAdmin(s.dbc())
-	deadByHostname := map[string]int{}
-	// Pre-bucket by hostname so the cross-check is O(N).
-	for _, r := range allRules {
-		hn := strings.ToLower(r.DeviceName)
-		if hn == "" {
-			continue
-		}
-		pref := prefByHostname[hn]
-		if !exit_rules.IsRuleApplicable(r.ExitNodeID, pref) {
-			deadByHostname[hn]++
-		}
-	}
+	deadByHostname := deadRulesByHostname(allRules, prefByHostname)
 	// Augment each row with the count for template rendering.
 	type adminDeviceRow2 struct {
 		adminDeviceRow
@@ -414,8 +403,14 @@ func (s *Service) GetAdminDevices(w http.ResponseWriter, r *http.Request) {
 		firstRunUnadopted = s.firstRunUnadoptedCount(r.Context())
 	}
 
+	// B549: the DATA plane, next to the control-plane ?Online? the table already
+	// shows. Best-effort by design ? an unreadable status renders no column.
+	dataPlaneByIP, dataPlaneNever := adminDataPlane(r.Context())
+
 	s.Backend.RenderWithLayout(w, r, "admin/devices.html", c, map[string]any{
 		"Nodes":                  deviceRowsWithDead,
+		"DataPlaneByIP":          dataPlaneByIP,
+		"DataPlaneNever":         dataPlaneNever,
 		"Users":                  users,
 		"Duplicates":             nodeownership.DetectDuplicates(allNodes),
 		"FlashSuccess":           r.URL.Query().Get("ok"),
